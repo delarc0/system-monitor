@@ -90,14 +90,33 @@ final class SamplingTests: XCTestCase {
 
     func testHistoryCursorSnapsToSamplesAndIgnoresUncollectedTime() {
         var history = MetricHistory()
-        XCTAssertNil(history.offset(at: 59, width: 59))
+        let width: CGFloat = 210
+        XCTAssertNil(history.offset(at: width, width: width))
         history.cpu = [52, 48, 41]
-        XCTAssertNil(history.offset(at: 56, width: 59))
-        XCTAssertEqual(history.offset(at: 57.1, width: 59), 2)
-        XCTAssertEqual(history.offset(at: 57.9, width: 59), 1)
-        XCTAssertEqual(history.offset(at: 59, width: 59), 0)
+        // Sixty equal 3.5 pt bars. The three recorded slots occupy 199.5 through 210.
+        XCTAssertNil(history.offset(at: 199.49, width: width))
+        XCTAssertEqual(history.offset(at: 199.5, width: width), 2)
+        XCTAssertEqual(history.offset(at: 202.99, width: width), 2)
+        XCTAssertEqual(history.offset(at: 203, width: width), 1)
+        XCTAssertEqual(history.offset(at: width, width: width), 0)
         XCTAssertNil(history.offset(at: 1, width: 0))
-        XCTAssertNil(history.offset(at: .nan, width: 59))
+        XCTAssertNil(history.offset(at: .nan, width: width))
+        XCTAssertNil(history.offset(at: width + 1, width: width))
+    }
+
+    func testAllBarsShareTheSameTimeEvenWhenGPUStartedLater() throws {
+        var history = MetricHistory()
+        history.cpu = (1...60).map(Double.init)
+        history.memory = history.cpu.map { $0 + 5 }
+        history.gpu = [0, 100]
+        for index in 0..<60 {
+            let offset = try XCTUnwrap(history.offset(at: (CGFloat(index) + 0.5) * 3.5, width: 210))
+            XCTAssertEqual(history.cpu.reading(ticksAgo: offset), Double(index + 1))
+            XCTAssertEqual(history.memory.reading(ticksAgo: offset), Double(index + 6))
+            if index < 58 { XCTAssertNil(history.gpu.reading(ticksAgo: offset)) }
+        }
+        XCTAssertEqual(history.gpu.reading(ticksAgo: 1), 0)
+        XCTAssertEqual(history.gpu.reading(ticksAgo: 0), 100)
     }
 
     func testFirstSampleHasOnePointAtTheLiveEdge() {

@@ -46,7 +46,7 @@ distributing the app to other machines.
    main window: it is an `LSUIElement` app.
 
 3. **Tell the human what they got.** Click the menu bar reading for the panel.
-   The gear in the panel opens Settings. Claude Code and Codex appear automatically
+   The **…** menu in the panel opens Settings. Claude Code and Codex appear automatically
    when available. Claude Code uses its local reading by default. The optional CLI
    fallback in Settings uses the network. Codex reads recent weekly limits from
    local session logs, as described in the README. To survive a reboot, turn

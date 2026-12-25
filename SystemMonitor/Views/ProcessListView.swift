@@ -1,132 +1,93 @@
 import SwiftUI
 import AppKit
 
+enum ProcessRanking: String, CaseIterable {
+    case cpu = "CPU"
+    case memory = "Memory"
+}
+
 struct ProcessListView: View {
-    private enum Column: String {
-        case cpu = "Top CPU"
-        case memory = "Top Memory"
-    }
-
-    @State private var sortBy: Column = .cpu
     let processes: TopProcesses?
-
-    @Environment(\.colorScheme) private var scheme
-    private var ink: PlotInk { PlotInk(scheme: scheme) }
-
-    private func sort(_ column: Column, width: CGFloat) -> some View {
-        let active = sortBy == column
-        return Button {
-            sortBy = column
-        } label: {
-            HStack(spacing: 3) {
-                if active {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                }
-                Text(column == .cpu ? "CPU" : "Memory")
-            }
-            .font(.system(size: 12, weight: active ? .semibold : .medium))
-            .foregroundStyle(active ? ink.line : ink.secondary)
-            .padding(.horizontal, 7)
-            .frame(height: 23)
-            .background {
-                if active {
-                    Capsule().fill(ink.line.opacity(0.12))
-                        .overlay { Capsule().strokeBorder(ink.line.opacity(0.22), lineWidth: 0.5) }
-                }
-            }
-            .padding(.trailing, -7)
-            .frame(width: width, alignment: .trailing)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(column == .cpu ? "Sort by CPU · 100% is one logical core" : "Sort by memory")
-        .accessibilityLabel(column.rawValue)
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
+    @Binding var ranking: ProcessRanking
+    @Environment(\.panelInk) private var ink
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 10) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 Button(action: ProcessActions.openActivityMonitor) {
-                    HStack(spacing: 4) {
-                        Text("My processes").fontWeight(.semibold)
-                        Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(ink.secondary)
+                    HStack(spacing: 5) {
+                        Text("My processes")
+                        Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
                     }
+                    .foregroundStyle(ink.secondary)
+                    .frame(height: 27)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowButtonStyle())
                 .help("Your account only. Open Activity Monitor to see system services.")
                 .accessibilityHint("Opens Activity Monitor")
                 Spacer()
-                sort(.cpu, width: 65)
-                sort(.memory, width: 74)
+                Menu {
+                    Picker("Rank by", selection: $ranking) {
+                        ForEach(ProcessRanking.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(ranking.rawValue)
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(ink.accent)
+                    .frame(height: 27)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Rank processes by \(ranking.rawValue)")
             }
-            .padding(.bottom, 2)
+            .frame(height: 31)
 
-            let items = (sortBy == .cpu ? processes?.cpu : processes?.memory) ?? []
+            let items = (ranking == .cpu ? processes?.cpu : processes?.memory) ?? []
             if items.isEmpty {
-                // Reserve five 22-point rows and their gaps during the initial CPU sample.
                 Text(processes == nil ? "Measuring…" : "No data")
-                    .font(.caption)
                     .foregroundStyle(ink.secondary)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 5 * 22 + 4 * 3)
+                    .frame(height: CGFloat(TopProcesses.visibleCount) * 31)
             } else {
                 ForEach(items) { entry in
-                    Button {
-                        ProcessActions.openActivityMonitor()
-                    } label: {
+                    Button(action: ProcessActions.openActivityMonitor) {
                         row(for: entry)
                     }
                     .buttonStyle(RowButtonStyle())
                     .contextMenu {
-                        Button("Open Activity Monitor") {
-                            ProcessActions.openActivityMonitor()
-                        }
+                        Button("Open Activity Monitor", action: ProcessActions.openActivityMonitor)
                         if let bundlePath = entry.bundlePath {
-                            Button("Reveal in Finder") {
-                                ProcessActions.reveal(bundlePath)
-                            }
+                            Button("Reveal in Finder") { ProcessActions.reveal(bundlePath) }
                         }
                     }
                 }
             }
         }
+        .font(.system(size: 13, weight: .medium))
+        .padding(.top, 9)
+        .padding(.bottom, 12)
     }
 
     private func row(for entry: ProcessEntry) -> some View {
-        HStack(spacing: 10) {
-            icon(for: entry)
-                .frame(width: 18, height: 18)
-
-            Text(entry.name)
-                .font(.system(size: 13))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(-1)
-
-            // A merged row hides how many processes it represents; say so.
-            if entry.instances > 1 {
-                Text("×\(entry.instances)")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(ink.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            Text(String(format: "%.1f%%", entry.cpu))
-                .frame(width: 65, alignment: .trailing)
-                .foregroundStyle(sortBy == .cpu ? Color.primary : ink.secondary)
-            Text(memoryText(entry.memoryGB))
-                .frame(width: 74, alignment: .trailing)
-                .foregroundStyle(sortBy == .memory ? Color.primary : ink.secondary)
+        let cpu = String(format: "%.1f%%", entry.cpu)
+        let memory = memoryText(entry.memoryGB)
+        return HStack(spacing: 8) {
+            icon(for: entry).frame(width: 20, height: 20)
+            Text(entry.name).truncationMode(.tail).layoutPriority(-1)
+            Spacer(minLength: 0)
+            Text(ranking == .cpu ? cpu : memory).monospacedDigit()
         }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .lineLimit(1)
+        .frame(height: 31)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.name + (entry.instances > 1 ? ", \(entry.instances) processes" : ""))
-        .accessibilityValue(String(format: "CPU %.1f%%, memory %@", entry.cpu, memoryText(entry.memoryGB)))
+        .accessibilityValue("CPU \(cpu), memory \(memory)")
         .accessibilityHint("Opens Activity Monitor")
         .help(tooltip(for: entry))
     }
@@ -139,7 +100,7 @@ struct ProcessListView: View {
                 .interpolation(.high)
         } else {
             Image(systemName: entry.bundlePath == nil ? "gearshape" : "app")
-                .font(.system(size: 11))
+                .font(.system(size: 14))
                 .foregroundStyle(ink.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -156,24 +117,6 @@ struct ProcessListView: View {
             ? "\(entry.instances) processes · \(entry.executablePath)"
             : entry.executablePath
         return path + "\n100% CPU equals one logical core. Click to open Activity Monitor"
-    }
-}
-
-/// A borderless row that highlights on hover, so it reads as clickable without
-/// putting a button chrome on every line.
-private struct RowButtonStyle: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.primary.opacity(hovering ? 0.07 : 0))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 4))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .onHover { hovering = $0 }
     }
 }
 

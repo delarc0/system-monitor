@@ -26,7 +26,7 @@ actor ProcessSampler {
 
     /// Each panel opening gets a new sampler. Prime it over a short interval
     /// so the first ranking never averages in the time the panel was closed.
-    func sampleTops(count: Int = 5) async -> TopProcesses? {
+    func sampleTops(count: Int) async -> TopProcesses? {
         if previous == nil {
             guard let first = Self.readCounters() else { return nil }
             previous = first

@@ -94,6 +94,6 @@ else
 fi
 
 printf "\n%sInstalled.%s System Monitor is in your menu bar (a coloured CPU %%).\n" "$GREEN$BOLD" "$RST"
-printf "  Click it for the panel. Gear icon opens Settings.\n"
+printf "  Click it for the panel. Open Settings from the … menu.\n"
 printf "  Turn on %sLaunch at login%s in Settings if you want it back after a reboot.\n" "$BOLD" "$RST"
 

@@ -12,7 +12,6 @@ final class MetricsService: ObservableObject {
     @Published private(set) var processes: TopProcesses?
     @Published private(set) var claude: WeeklyUsage?
     @Published private(set) var codex: WeeklyUsage?
-    @Published private(set) var claudeInstalled = false
 
     private let system = SystemSampler()
     private let codexSampler = CodexSampler()
@@ -53,7 +52,7 @@ final class MetricsService: ObservableObject {
             let process = ProcessSampler()
             while !Task.isCancelled {
                 guard let self else { return }
-                let tops = await process.sampleTops()
+                let tops = await process.sampleTops(count: TopProcesses.visibleCount)
                 guard !Task.isCancelled else { return }
                 if let tops { self.processes = tops }
                 else if self.processes == nil { self.processes = TopProcesses() }
@@ -91,7 +90,6 @@ final class MetricsService: ObservableObject {
             codex = await codexSampler.sample()
             checkingConfig = false
             claude = allowance.updated(current: claude, config: config, now: Date())
-            claudeInstalled = path != nil || claude != nil
             guard let path, cliTask == nil, allowance.shouldFetch(
                 cliEnabled: AppPreferences.shared.allowClaudeCLI,
                 usage: claude, panelOpen: processLoop != nil, now: Date()

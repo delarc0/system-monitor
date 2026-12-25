@@ -104,11 +104,13 @@ struct ProcessEntry: Sendable, Identifiable {
 }
 
 struct TopProcesses: Sendable {
+    static let visibleCount = 3
+
     var cpu: [ProcessEntry] = []
     var memory: [ProcessEntry] = []
 }
 
-/// Rolling history for the shared load chart.
+/// Time-aligned histories for the three load graphs.
 ///
 /// The series start empty and grow to `capacity` rather than being pre-filled
 /// with zeros: a zero is a real reading, and padding with them drew a fake flat
@@ -124,14 +126,20 @@ struct MetricHistory {
 
     /// Count samples from the right, where every series has its newest point.
     func offset(at x: CGFloat, width: CGFloat) -> Int? {
-        guard width > 0, x.isFinite, width.isFinite else { return nil }
-        let fraction = 1 - min(1, max(0, x / width))
-        let index = Int((fraction * CGFloat(Self.capacity - 1)).rounded())
+        guard width > 0, width.isFinite, (0...width).contains(x) else { return nil }
+        // Each bar owns one complete slot, including half a gap on each side.
+        let slot = Int(x / (width / CGFloat(Self.capacity)))
+        let index = max(0, Self.capacity - 1 - slot)
         return cpu.indices.contains(index) ? index : nil
     }
 }
 
 extension Array where Element == Double {
+    func reading(ticksAgo offset: Int) -> Double? {
+        guard indices.contains(offset) else { return nil }
+        return self[count - 1 - offset]
+    }
+
     mutating func pushToHistory(_ value: Double) {
         append(value)
         if count > MetricHistory.capacity { removeFirst(count - MetricHistory.capacity) }

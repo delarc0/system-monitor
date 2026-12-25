@@ -11,12 +11,14 @@ Track CPU, GPU and memory in your Mac’s menu bar. Click to see which apps are 
 
 ## Reading the panel
 
-Blender is at 685% CPU while the Mac is at 57%. In the process list, 100% means one logical core. The top graph measures the whole Mac.
+In the screenshot, Blender is using 685% CPU while the Mac is at 57%. In the process list, 100% means one logical core. The CPU graph measures the whole Mac.
 
-- Move the pointer over the graph to compare CPU, GPU and memory at the same moment in the last two minutes. The large numbers stay live.
-- Click **CPU** or **Memory** to rank the top five processes under your account. Helpers count toward their parent app. Click **My processes** or a row to open Activity Monitor for system services and other users. Right-click an app to reveal it in Finder.
-- The memory colour in the menu bar follows macOS memory pressure. Disk space turns red below 10% free. In the network graph, downloads run above the line and uploads below it.
-- The Claude Code and Codex bars each follow their own reset date. The fill shows how much you’ve used. The tick marks how much of that week has passed.
+- Each orange bar covers a two-second sample. Move the pointer over a graph to read CPU, GPU and memory at the same instant. Move away to see the latest numbers.
+- Click the **CPU** or **Memory** row to rank your three busiest apps. You can also use the menu next to **My processes**. Helpers count toward their parent app. Click an app to open Activity Monitor, or right-click it to reveal it in Finder.
+- Hover over **Memory** for capacity and swap. The memory colour in the menu bar follows macOS memory pressure.
+- Choose **Disk & network** for free space, disk activity and network history. Downloads run above the line and uploads below it. A disk warning appears below 10% free space.
+- Click the weekly meters for reset dates. The fill shows how much you’ve used. Each tick marks how much of that week has passed. A meter appears only when there’s a reading.
+- Open the **…** menu for Settings, update checks and Quit.
 
 ## Install
 
@@ -44,6 +46,6 @@ The reading belongs to the most recent local session that reported a weekly limi
 
 **Claude Code** saves a usage reading in `~/.claude.json`. System Monitor checks it on the same schedule. **Allow Claude Code CLI fallback** is off by default. If you turn it on in Settings, System Monitor can run `claude -p /usage` when the saved reading is missing or at least 15 minutes old. The command uses the network. It runs at most once every 30 minutes in the background, or every five minutes with the panel open.
 
-The reading expires at the weekly reset or when you switch accounts. Without a reset time it expires after an hour. Both formats are undocumented. If no reading is available, the panel shows “No data” when Claude Code is installed and hides the section otherwise.
+The reading expires at the weekly reset or when you switch accounts. Without a reset time it expires after an hour. Both formats are undocumented. Claude stays hidden in the menu bar and panel until a reading is available. A reported 0% still appears.
 
 [MIT license](LICENSE) · [LAB37](https://github.com/LAB37-Media)

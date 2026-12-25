@@ -1,192 +1,164 @@
 import SwiftUI
 
 struct PanelView: View {
+    private enum Section { case overview, storage, weekly }
+
     @EnvironmentObject private var metrics: MetricsService
     @ObservedObject private var updater = UpdaterController.shared
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var opaque: Bool { reduceTransparency || contrast == .increased }
-    private var ink: PlotInk { PlotInk(scheme: scheme) }
+    @Environment(\.panelInk) private var ink
+    @State private var section: Section = .overview
+    @State private var ranking: ProcessRanking = .cpu
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let s = metrics.snapshot {
-                overview(s)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 10)
-                    .background { OverviewSurface(opaque: opaque) }
-                    .padding(.horizontal, -11)
-                HStack(spacing: 14) {
-                    if s.disk.totalGB > 0 {
-                        disk(s.disk)
-                        Divider().frame(height: 63).opacity(0.45)
-                    }
-                    NetworkChartView(sample: s.network)
+        VStack(spacing: 0) {
+            if let sample = metrics.snapshot {
+                LoadChart(sample: sample) { order in
+                    ranking = order
+                    section = .overview
                 }
-                if metrics.claudeInstalled || metrics.codex != nil {
-                    Divider().opacity(0.5)
-                    HStack(alignment: .top, spacing: 14) {
-                        if metrics.claudeInstalled {
-                            allowance("Claude Code", usage: metrics.claude, color: ink.reverse)
-                        }
-                        if let codex = metrics.codex {
-                            if metrics.claudeInstalled { Divider().frame(height: 60).opacity(0.45) }
-                            allowance("Codex", usage: codex, color: ink.memory)
-                                .help("Last weekly limit reported by a local Codex session")
-                        }
-                    }
+                warnings(sample)
+                PanelRule()
+                if section == .storage {
+                    storage(sample)
+                } else {
+                    ProcessListView(processes: metrics.processes, ranking: $ranking)
                 }
-                Divider().opacity(0.5)
-                ProcessListView(processes: metrics.processes)
+                if metrics.claude != nil || metrics.codex != nil {
+                    PanelRule()
+                    Button {
+                        section = section == .weekly ? .overview : .weekly
+                    } label: {
+                        WeeklyMeters(claude: metrics.claude, codex: metrics.codex, expanded: section == .weekly)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityHint(section == .weekly ? "Hide weekly details" : "Show weekly reset dates")
+                }
+                PanelRule()
             } else {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text("Starting…").foregroundStyle(ink.secondary)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 65)
             }
             footer
-                .padding(.horizontal, -9)
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 18)
-        .padding(.top, 7)
-        .padding(.bottom, 9)
-        .frame(width: 380)
-        // Keep small, coloured readings legible even over a white or black window.
-        .background {
-            if opaque {
-                Color(nsColor: .windowBackgroundColor)
-            } else {
-                scheme == .dark ? Color.black.opacity(0.39) : Color.white.opacity(0.60)
-            }
+        .onChange(of: metrics.claude == nil && metrics.codex == nil) { _, empty in
+            if empty && section == .weekly { section = .overview }
         }
-    }
-
-    private func overview(_ s: Snapshot) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            LoadChart(sample: s)
-            if let thermal = thermalSubline(s.cpu.thermal) {
-                Label(thermal, systemImage: "thermometer.medium").foregroundStyle(ink.warning)
-            }
-            if let m = s.memory {
-                HStack(spacing: 6) {
-                    Image(systemName: "memorychip").frame(width: 17)
-                    Text(String(format: "%.1f of %.0f GB", m.usedGB, m.totalGB))
-                    Spacer(minLength: 0)
-                    if m.pressure != .normal {
-                        Text(m.pressure == .critical ? "Pressure critical" : "Pressure high")
-                            .foregroundStyle(ink.warning)
-                            .minimumScaleFactor(0.8)
-                    }
-                    if m.swapUsedGB > 0.1 { Text(String(format: "%.1f GB swap", m.swapUsedGB)) }
-                }
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .foregroundStyle(ink.secondary)
-                .monospacedDigit()
-                .accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    private func disk(_ d: DiskSample) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                Text("Disk").fontWeight(.semibold)
-                if d.isLow { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ink.warning) }
-                Spacer(minLength: 0)
-                Text(String(format: "%.0f%% used", d.percent))
-                    .foregroundStyle(d.isLow ? ink.warning : ink.secondary)
-            }
-            Text(String(format: "%.0f of %.0f GB free", d.freeGB, d.totalGB))
-                .foregroundStyle(d.isLow ? ink.warning : Color.primary)
-                .font(.system(size: 12))
-            LevelMeter(percent: d.percent, color: d.isLow ? ink.warning : ink.secondary)
-                .padding(.vertical, 1)
-            HStack(spacing: 4) {
-                Text("R \(formatByteRate(d.readBps))")
-                Spacer(minLength: 0)
-                Text("W \(formatByteRate(d.writeBps))")
-            }
-            .font(.system(size: 11)).foregroundStyle(ink.secondary)
-            .help("Read \(formatByteRate(d.readBps)) · Write \(formatByteRate(d.writeBps))")
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.9)
-        .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func allowance(_ name: String, usage: WeeklyUsage?, color: Color) -> some View {
-        let compact = metrics.claudeInstalled && metrics.codex != nil
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
-                Text(name).fontWeight(.semibold)
-                if !compact { Text("This week").font(.system(size: 12)).foregroundStyle(ink.secondary) }
-                Spacer(minLength: 0)
-                if let usage {
-                    Text(String(format: "%.0f%% used", usage.percent)).fontWeight(.medium)
-                } else {
-                    Text("No data").foregroundStyle(ink.secondary)
-                }
-            }
-            if let usage {
-                let elapsed = usage.weekElapsed(at: Date())
-                LevelMeter(percent: usage.percent, color: color, marker: elapsed)
-                let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
-                layout {
-                    if let elapsed { Text(String(format: "%.0f%% of week elapsed", elapsed * 100)) }
-                    if !compact { Spacer(minLength: 4) }
-                    if let resets = usage.resets { Text("Resets \(resets)") }
-                }
-                .foregroundStyle(ink.secondary)
-                .font(.system(size: 11))
-                let hours = Int(Date().timeIntervalSince(usage.readAt) / 3600)
-                if hours > 0 { Text("Last updated \(hours)h ago").font(.caption).foregroundStyle(ink.secondary) }
-            }
-        }
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(ink.text)
         .lineLimit(1)
         .minimumScaleFactor(0.88)
-        .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 22)
+        .frame(width: 380)
+        .background(ink.surface)
+    }
+
+    private func storage(_ sample: Snapshot) -> some View {
+        let disk = sample.disk
+        return VStack(spacing: 0) {
+            if disk.totalGB > 0 {
+                HStack {
+                    Text("Disk")
+                    Spacer()
+                    Text(String(format: "%.0f of %.0f GB free", disk.freeGB, disk.totalGB))
+                        .monospacedDigit()
+                }
+                .frame(height: 30)
+                .foregroundStyle(disk.isLow ? ink.warning : ink.text)
+                HStack {
+                    Text("Read \(formatByteRate(disk.readBps))")
+                    Spacer()
+                    Text("Write \(formatByteRate(disk.writeBps))")
+                }
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(ink.secondary)
+                .padding(.bottom, 9)
+                PanelRule()
+            }
+            NetworkChartView(sample: sample.network)
+        }
+        .padding(.vertical, 12)
     }
 
     private var footer: some View {
-        HStack(spacing: 0) {
-            Button {
-                openSettings()
-                NSApp.activate(ignoringOtherApps: true)
-            } label: { Label("Settings", systemImage: "gearshape") }
-            .keyboardShortcut(",")
-            .frame(width: 105)
-            Divider().frame(height: 13)
-            Button(updater.updateAvailable ? "Update Available…" : "Check for Updates…") {
-                updater.checkForUpdates()
+        HStack(spacing: 7) {
+            if metrics.snapshot != nil {
+                Button {
+                    section = section == .overview ? .storage : .overview
+                } label: {
+                    HStack(spacing: 7) {
+                        if section == .overview {
+                            Text("Disk & network")
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.left").font(.system(size: 12, weight: .semibold))
+                            Text("Overview")
+                        }
+                    }
+                    .frame(height: 30)
+                    .foregroundStyle(ink.secondary)
+                }
+                .buttonStyle(RowButtonStyle())
             }
-            .foregroundStyle(updater.updateAvailable ? ink.line : ink.secondary)
-            Divider().frame(height: 13)
-            Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
-                .frame(width: 68)
+            Spacer()
+            if updater.updateAvailable {
+                Button("Update available…", action: updater.checkForUpdates)
+                    .buttonStyle(RowButtonStyle()).foregroundStyle(ink.accent)
+            }
+            Menu {
+                Button("Settings…") {
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut(",")
+                Button(updater.updateAvailable ? "Update Available…" : "Check for Updates…", action: updater.checkForUpdates)
+                Divider()
+                Button("Quit System Monitor") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(ink.text)
+                    .frame(width: 28, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("System Monitor menu")
         }
-        .buttonStyle(PanelActionStyle())
-        .foregroundStyle(.primary)
-        .font(.system(size: 12, weight: .medium))
-        .padding(3)
-        .modifier(PanelActionBar(opaque: opaque))
+        .font(.system(size: 13, weight: .medium))
+        .frame(height: 46)
     }
 
-    private func thermalSubline(_ thermal: ProcessInfo.ThermalState) -> String? {
-        switch thermal {
-        case .fair: return "Thermal fair"
-        case .serious: return "Thermal serious"
-        case .critical: return "Thermal critical"
-        default: return nil
+    @ViewBuilder private func warnings(_ sample: Snapshot) -> some View {
+        let thermal = switch sample.cpu.thermal {
+        case .fair: "Thermal fair"
+        case .serious: "Thermal serious"
+        case .critical: "Thermal critical"
+        default: ""
         }
+        if !thermal.isEmpty {
+            warning(thermal, icon: "thermometer.medium")
+        }
+        if let m = sample.memory, m.pressure != .normal {
+            let state = m.pressure == .critical ? "critical" : "high"
+            warning(String(format: "Memory pressure \(state) · %.1f GB swap", m.swapUsedGB), icon: "memorychip")
+        }
+        if sample.disk.isLow && section != .storage {
+            warning(String(format: "Low disk space · %.1f GB free", sample.disk.freeGB), icon: "exclamationmark.triangle")
+        }
+    }
+
+    private func warning(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .foregroundStyle(ink.warning)
+            .font(.system(size: 12, weight: .medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 9)
     }
 }
