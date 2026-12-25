@@ -88,8 +88,9 @@ final class MetricsService: ObservableObject {
             guard let usage = await ClaudeSampler.fetch(path) else { return }
             // The account or the saved value can change during a slow command.
             let latest = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value
-            claude = allowance.updated(current: claude, config: latest, now: Date())
-            if account == allowance.account, (claude?.readAt ?? .distantPast) < start {
+            let finished = Date()
+            claude = allowance.updated(current: claude, config: latest, now: finished)
+            if account == allowance.account, !usage.isExpired(at: finished), (claude?.readAt ?? .distantPast) < start {
                 claude = usage
             }
         }

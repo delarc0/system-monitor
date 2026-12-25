@@ -34,11 +34,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         metrics.start()
 
         metrics.$snapshot
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateLabel() }
-            .store(in: &cancellables)
-
-        prefs.$menuBarDisplay
+            .combineLatest(metrics.$claude, metrics.$claudeInstalled, prefs.$menuBarDisplay)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLabel() }
             .store(in: &cancellables)
