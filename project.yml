@@ -9,7 +9,7 @@ options:
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: "2.10.0"
+    exactVersion: "2.11.1"
 
 settings:
   base:
@@ -57,9 +57,9 @@ targets:
         SUEnableInstallerLauncherService: NO
         SUFeedURL: https://delarc0.github.io/system-monitor/appcast.xml
         SUPublicEDKey: "g1tKFlTjRM21jJi4DpSg+XBAANKPnGWn0sSTr2KxQ20="
-        # The feed isn't hosted and the key above is a placeholder, so an
-        # automatic check would prompt the user and then fetch a 404 on every
-        # launch. Flip to YES with the first real signed release.
+        # We ship signed zip archives only.
+        SUAllowsPackageUpdates: NO
+        SUVerifyUpdateBeforeExtraction: YES
         SUEnableAutomaticChecks: YES
     settings:
       base:

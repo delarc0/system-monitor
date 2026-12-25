@@ -14,7 +14,7 @@ away, plus the weekly Claude Code allowance. Public repo: `github.com/delarc0/sy
 ## Stack
 
 - Swift 6 language mode (Xcode 27), SwiftUI + AppKit, `LSUIElement=YES` menu bar app
-- All graphs are hand-drawn `Path`. Sparkle 2.10 via SPM is the one dependency.
+- All graphs are hand-drawn `Path`. Sparkle via SPM is the one dependency.
 - XcodeGen: `project.yml` is the source of truth. Both
   `SystemMonitor.xcodeproj/` and `SystemMonitor/Info.plist` are generated and
   gitignored. Never edit either; edit `project.yml` and run `xcodegen generate`.
@@ -23,7 +23,7 @@ away, plus the weekly Claude Code allowance. Public repo: `github.com/delarc0/sy
 
 ```bash
 xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
-  -derivedDataPath build test CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic
+  test CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic
 ```
 
 `SystemMonitorTests` hosts in the app. XcodeGen derives the host path from the
