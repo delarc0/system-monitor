@@ -1,6 +1,6 @@
 import Foundation
 
-/// Claude Code saves usage locally. Only ask the CLI when that reading goes stale.
+/// Claude Code saves usage locally. The optional CLI refresh uses the network.
 /// Neither format is documented. A miss means "no data", never 0%.
 enum ClaudeSampler {
     /// A login item's PATH has none of these. Keep the symlink, since the target

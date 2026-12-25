@@ -1,17 +1,8 @@
+import Darwin
 import Foundation
 
-/// Top-process sampler.
-///
-/// Shells out to `/bin/ps`. `proc_pid_rusage` would avoid the subprocess, but it
-/// returns EPERM for processes owned by other users, which would silently drop
-/// every root daemon (WindowServer, kernel_task, the Spotlight workers), the exact
-/// rows you want when the machine is busy.
-///
-/// Raw executable names are close to useless in a list: a browser or editor shows
-/// up as a dozen "… Helper (Renderer)" rows, and system work appears as bare daemon
-/// names. Every row is therefore resolved to its owning application bundle and
-/// aggregated by bundle path, so all of Code's helpers collapse into one
-/// "Visual Studio Code" row carrying the summed cost.
+/// macOS exposes resource counters for the current user's processes without
+/// privileges. Group helpers by their outermost bundle before ranking apps.
 actor ProcessSampler {
     /// Keep the previous sample's paths. A busy Mac can have over 600 distinct
     /// executables, so clearing at a fixed limit missed on every pass.
@@ -31,13 +22,36 @@ actor ProcessSampler {
         var count: Int
     }
 
-    /// Nil when `ps` failed, so the panel keeps its last rows instead of going blank.
+    private var previous: Sample?
+
+    /// Each panel opening gets a new sampler. Prime it over a short interval
+    /// so the first ranking never averages in the time the panel was closed.
     func sampleTops(count: Int = 5) async -> TopProcesses? {
-        // LC_ALL=C: under a Swedish locale `ps` prints 145,6, which no number parser accepts.
-        guard let data = await runProcess(
-            "/bin/ps", ["-Awwxo", "%cpu=,rss=,comm="], environment: ["LC_ALL": "C"], timeout: 5
-        ), !Task.isCancelled else { return nil }
-        return summarize(Self.parseRows(String(decoding: data, as: UTF8.self)), count: count)
+        if previous == nil {
+            guard let first = Self.readCounters() else { return nil }
+            previous = first
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard !Task.isCancelled, let last = previous, let current = Self.readCounters() else { return nil }
+        previous = current
+        let elapsed = current.time - last.time
+        guard elapsed > 0, elapsed <= RateCounter.maxGap else { return nil }
+
+        let ticks = elapsed * Self.ticksPerSecond
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        var rows: [ProcessRow] = []
+        rows.reserveCapacity(current.counters.count)
+        for (pid, counter) in current.counters {
+            guard !Task.isCancelled else { return nil }
+            let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+            guard length > 0 else { continue } // Exited since enumeration.
+            rows.append(ProcessRow(
+                executablePath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self),
+                cpu: counter.cpu(since: last.counters[pid], elapsedTicks: ticks),
+                rssKB: Double(counter.residentBytes) / 1024
+            ))
+        }
+        return summarize(rows, count: count)
     }
 
     func summarize(_ rows: [ProcessRow], count: Int) -> TopProcesses? {
@@ -142,7 +156,7 @@ actor ProcessSampler {
         return components[...index].joined(separator: "/")
     }
 
-    // MARK: - ps
+    // MARK: - Native counters
 
     struct ProcessRow {
         let executablePath: String
@@ -150,23 +164,65 @@ actor ProcessSampler {
         let rssKB: Double
     }
 
-    /// `%cpu` and `rss` come first so the remainder of the line, which can contain
-    /// spaces ("…/Code Helper (Renderer)"), is the full command path.
-    static func parseRows(_ output: String) -> [ProcessRow] {
-        var rows: [ProcessRow] = []
-        for line in output.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard let cpuEnd = trimmed.firstIndex(of: " ") else { continue }
-            let afterCPU = trimmed[cpuEnd...].drop(while: { $0 == " " })
-            guard let rssEnd = afterCPU.firstIndex(of: " ") else { continue }
-            let path = String(afterCPU[rssEnd...].drop(while: { $0 == " " }))
+    struct Counter {
+        let started: UInt64
+        let cpuTicks: UInt64
+        let residentBytes: UInt64
 
-            guard let cpu = Double(trimmed[..<cpuEnd]), cpu.isFinite, cpu >= 0,
-                  let rss = Double(afterCPU[..<rssEnd]), rss.isFinite, rss >= 0, !path.isEmpty else { continue }
-            // The `ps` we just spawned is always in its own output.
-            if path == "/bin/ps" { continue }
-            rows.append(ProcessRow(executablePath: path, cpu: cpu, rssKB: rss))
+        func cpu(since last: Counter?, elapsedTicks: Double) -> Double {
+            // macOS reuses PIDs. Never charge a new process for its predecessor.
+            guard let last, started == last.started, cpuTicks >= last.cpuTicks, elapsedTicks > 0 else { return 0 }
+            return 100 * Double(cpuTicks - last.cpuTicks) / elapsedTicks
         }
-        return rows
+    }
+
+    private struct Sample {
+        let time: TimeInterval
+        let counters: [pid_t: Counter]
+    }
+
+    // libproc returns host ticks even when Rosetta presents a nanosecond clock.
+    static let ticksPerSecond: Double = {
+        var frequency: UInt64 = 0
+        var size = MemoryLayout.size(ofValue: frequency)
+        if sysctlbyname("hw.tbfrequency", &frequency, &size, nil, 0) == 0, frequency > 0 {
+            return Double(frequency)
+        }
+        var scale = mach_timebase_info_data_t()
+        mach_timebase_info(&scale)
+        return 1e9 * Double(scale.denom) / Double(scale.numer)
+    }()
+
+    private static func readCounters() -> Sample? {
+        let kind = UInt32(PROC_UID_ONLY)
+        let uid = getuid()
+        let bytes = proc_listpids(kind, uid, nil, 0)
+        guard bytes > 0 else { return nil }
+        let stride = MemoryLayout<pid_t>.stride
+        var pids = [pid_t](repeating: 0, count: Int(bytes) / stride + 64)
+        let filled = pids.withUnsafeMutableBytes {
+            proc_listpids(kind, uid, $0.baseAddress, Int32($0.count))
+        }
+        guard filled > 0, Int(filled) < pids.count * stride else { return nil }
+
+        let time = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+        var counters: [pid_t: Counter] = [:]
+        counters.reserveCapacity(Int(filled) / stride)
+        for pid in pids.prefix(Int(filled) / stride) where pid > 0 {
+            guard !Task.isCancelled else { return nil }
+            var info = rusage_info_v2()
+            let status = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                    proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
+                }
+            }
+            guard status == 0 else { continue }
+            counters[pid] = Counter(
+                started: info.ri_proc_start_abstime,
+                cpuTicks: info.ri_user_time + info.ri_system_time,
+                residentBytes: info.ri_resident_size
+            )
+        }
+        return counters.isEmpty ? nil : Sample(time: time, counters: counters)
     }
 }

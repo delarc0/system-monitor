@@ -40,7 +40,7 @@ struct PanelView: View {
                     }
                 }
                 Divider().opacity(0.5)
-                ProcessListView(topCPU: metrics.processes.cpu, topMemory: metrics.processes.memory)
+                ProcessListView(processes: metrics.processes)
             } else {
                 HStack {
                     ProgressView().controlSize(.small)

@@ -47,8 +47,9 @@ distributing the app to other machines.
 
 3. **Tell the human what they got.** Click the menu bar reading for the panel.
    The gear in the panel opens Settings. Claude Code and Codex appear automatically
-   when available. Codex needs a recent local weekly reading. It uses the ends
-   of local session logs, as described in the README. If they want it to survive a reboot they must turn
+   when available. Claude Code uses its local reading by default. The optional CLI
+   fallback in Settings uses the network. Codex reads recent weekly limits from
+   local session logs, as described in the README. To survive a reboot, turn
    on **Launch at login** in Settings, which you cannot do for them because it
    is a `SMAppService` registration owned by the app.
 
@@ -81,7 +82,7 @@ rm -rf "/Applications/System Monitor.app"
 defaults delete se.lab37.systemmonitor.mac 2>/dev/null || true
 ```
 
-The `defaults delete` clears the saved menu bar mode. Skip it if the human is reinstalling and wants it kept.
+The `defaults delete` clears saved preferences, including the menu bar mode and Claude CLI setting. Skip it if the human is reinstalling and wants it kept.
 
 ## Troubleshooting
 

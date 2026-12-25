@@ -30,6 +30,17 @@ struct SettingsView: View {
                 Text(loginError).font(.caption).foregroundStyle(.secondary)
             }
 
+            Toggle(isOn: $prefs.allowClaudeCLI) {
+                Text("Allow Claude Code CLI fallback")
+                Text("Run claude -p /usage over the network when local usage is missing or 15 minutes old.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .onChange(of: prefs.allowClaudeCLI) {
+                MetricsService.shared.claudePreferenceChanged()
+            }
+
             LabeledContent("Version", value: version)
         }
         .formStyle(.grouped)

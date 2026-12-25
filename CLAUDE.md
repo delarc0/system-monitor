@@ -58,19 +58,16 @@ intro.
 
 ## Architecture
 
-`MetricsService` (main actor) runs three loops: `SystemSampler` builds a `Snapshot`
-off the main actor, `ps` runs only while the panel is open, and `claude` runs
-rarely in the background. Slow work can never hold up the menu bar. Views are pure
-functions of what it publishes.
+`MetricsService` publishes on the main actor. `SystemSampler` builds a snapshot
+every two seconds, a fresh `ProcessSampler` runs for each open panel, and local
+usage refreshes every 30 seconds and on open. Slow work stays off the main actor.
 
-`ClaudeSampler` reads `cachedUsageUtilization` from `~/.claude.json`. Claude Code writes
-it after its own usage read, and something running rewrote it on a 5-minute grid with a
-skipped write (watched 2026-11-07; which process is not identified). Discard it on another
-account or after the reset. `claude -p /usage` is the heavy fallback once it is 15 minutes
-old. Not the status line
-JSON, which only moves in an interactive CLI session and read a stale 0% on a Mac driven
-through the Agent SDK. Not the OAuth usage endpoint: undocumented, and it means reading
-the login token from the keychain, which Anthropic's terms restrict.
+`ClaudeSampler` reads `cachedUsageUtilization` from `~/.claude.json`. Discard it
+on account changes or reset. Only run `claude -p /usage` if the user enabled the
+CLI fallback and saved data is missing or 15 minutes old. Disabling it cancels
+the command. Keep the saved reading independent of that setting. The status
+line can go stale in SDK sessions. Keep private OAuth endpoints and login
+tokens out of this path.
 
 `CodexSampler` looks for the newest local Codex `token_count` event from the
 shared usage check. The seven-day window can be primary or secondary, so match
@@ -83,7 +80,7 @@ colours to the menu bar's template tint. The title is built as an
 `NSAttributedString` with explicit `NSColor` instead.
 
 Samplers live in `Metrics/`, one per resource, each returning a value type.
-`ProcessSampler` is an `actor` because it owns a cache and blocks on `ps`.
+`ProcessSampler` owns the previous tick and the cache of resolved app names.
 
 ## Testing UI changes
 
@@ -129,11 +126,11 @@ These were all real bugs. Do not reintroduce them.
 - **Do not pre-fill history arrays with zeros.** A zero is a real reading, and
   padding draws a fake flat line for the first minutes after launch. Series start
   empty and grow to `capacity`; views right-anchor a partial series.
-- **`ps %cpu` is a decaying average**, not instantaneous. Accepted deliberately:
-  `proc_pid_rusage` is instantaneous but returns EPERM for other users'
-  processes, which would drop every root daemon from the list.
-- **`ps` needs `LC_ALL=C`.** Under a Swedish locale it prints `145,6`, which no
-  number parser accepts, and every row disappears.
+- **The charts cover the Mac and the process list covers the current user.**
+  `proc_pid_rusage` denies access to other accounts, including WindowServer.
+  Keep the scope visible and the Activity Monitor shortcut available.
+  Use the process start time to detect PID reuse. Resource counters are in host
+  ticks even under Rosetta, where the translated clock reports nanoseconds.
 - **`runProcess` writes to a temp file, never a Pipe.** A Pipe deadlocks a child
   that fills it, and reading one to EOF hangs while a grandchild holds it open.
 - **Claude's parse miss is "no data", never 0%.** A zero reads as a full allowance.

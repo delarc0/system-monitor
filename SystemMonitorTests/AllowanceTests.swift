@@ -79,18 +79,42 @@ final class AllowanceTests: XCTestCase {
         let end = now.addingTimeInterval(3600)
         var state = ClaudeAllowance(startedAt: now)
         state.attemptedAt = now
-        XCTAssertTrue(state.shouldFetch(usage: cli, panelOpen: false, now: retry))
+        XCTAssertTrue(state.shouldFetch(cliEnabled: true, usage: cli, panelOpen: false, now: retry))
         XCTAssertFalse(cli.isExpired(at: retry.addingTimeInterval(120)))
         XCTAssertTrue(cli.isExpired(at: end))
         XCTAssertNotNil(config.usage(now: retry))
         XCTAssertNil(config.usage(now: end))
     }
 
+    @MainActor
+    func testCLIRequiresAnExplicitAndPersistentOptIn() throws {
+        let suite = "SystemMonitorTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = AppPreferences(defaults: defaults)
+        XCTAssertFalse(prefs.allowClaudeCLI)
+        prefs.allowClaudeCLI = true
+        XCTAssertTrue(AppPreferences(defaults: defaults).allowClaudeCLI)
+        prefs.allowClaudeCLI = false
+        XCTAssertFalse(AppPreferences(defaults: defaults).allowClaudeCLI)
+    }
+
+    func testDisabledCLINeverRunsAndStillShowsSavedUsage() throws {
+        var state = ClaudeAllowance(startedAt: now)
+        let saved = state.updated(current: nil, config: try config("a"), now: now)
+        XCTAssertEqual(saved?.percent, 60)
+        let later = now.addingTimeInterval(3600)
+        for open in [true, false] {
+            XCTAssertFalse(state.shouldFetch(cliEnabled: false, usage: nil, panelOpen: open, now: later))
+            XCTAssertFalse(state.shouldFetch(cliEnabled: false, usage: saved, panelOpen: open, now: later))
+        }
+    }
+
     func testSavedReadingAndRetryCadenceBoundExpensiveFallback() throws {
         var state = ClaudeAllowance(startedAt: now)
         let reading = try config("a").usage(now: now)
         func due(_ seconds: TimeInterval, open: Bool = false, usage: WeeklyUsage? = nil) -> Bool {
-            state.shouldFetch(usage: usage, panelOpen: open, now: now.addingTimeInterval(seconds))
+            state.shouldFetch(cliEnabled: true, usage: usage, panelOpen: open, now: now.addingTimeInterval(seconds))
         }
         XCTAssertFalse(due(0))
         XCTAssertTrue(due(30))

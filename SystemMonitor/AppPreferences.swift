@@ -24,14 +24,22 @@ enum MenuBarDisplay: String, CaseIterable, Identifiable {
 final class AppPreferences: ObservableObject {
     static let shared = AppPreferences()
 
+    private let defaults: UserDefaults
+    private static let cliKey = "allowClaudeCLI"
     private static let displayKey = "menuBarDisplay"
 
     @Published var menuBarDisplay: MenuBarDisplay {
-        didSet { UserDefaults.standard.set(menuBarDisplay.rawValue, forKey: Self.displayKey) }
+        didSet { defaults.set(menuBarDisplay.rawValue, forKey: Self.displayKey) }
     }
 
-    private init() {
-        let stored = UserDefaults.standard.string(forKey: Self.displayKey) ?? ""
+    @Published var allowClaudeCLI: Bool {
+        didSet { defaults.set(allowClaudeCLI, forKey: Self.cliKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        allowClaudeCLI = defaults.bool(forKey: Self.cliKey)
+        let stored = defaults.string(forKey: Self.displayKey) ?? ""
         menuBarDisplay = MenuBarDisplay(rawValue: stored) ?? .cpuMem
     }
 }

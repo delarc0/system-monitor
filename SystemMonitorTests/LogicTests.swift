@@ -36,17 +36,16 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(MemorySampler.usedPages(internal: 5, purgeable: 10, wired: 20, compressed: 5), 25)
     }
 
-    func testProcessRowsParseSpacedPathsAndSkipBadLines() {
-        let rows = ProcessSampler.parseRows("""
-            12.5  2048 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)
-             0.0   512 /bin/ps
-            145,6 2048 /usr/libexec/syspolicyd
-            garbage
-            """)
-        XCTAssertEqual(rows.count, 1, "ps itself and non-numeric rows are dropped")
-        XCTAssertEqual(rows.first?.cpu, 12.5)
-        XCTAssertEqual(rows.first?.rssKB, 2048)
-        XCTAssertTrue(rows.first?.executablePath.hasSuffix("Code Helper (Renderer)") ?? false)
+    func testProcessCPUUsesOneCoreAndResetsOnPIDReuse() {
+        typealias Counter = ProcessSampler.Counter
+        let now = Counter(started: 100, cpuTicks: 550, residentBytes: 512)
+        let previous = Counter(started: 100, cpuTicks: 250, residentBytes: 512)
+        XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 200), 150)
+        XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 0), 0)
+        XCTAssertEqual(now.cpu(since: nil, elapsedTicks: 200), 0)
+        XCTAssertEqual(previous.cpu(since: now, elapsedTicks: 200), 0)
+        let reused = Counter(started: 200, cpuTicks: 650, residentBytes: 512)
+        XCTAssertEqual(reused.cpu(since: now, elapsedTicks: 200), 0)
     }
 
     func testWeeklyUsageParsesRealOutputAndNeverInventsZero() throws {

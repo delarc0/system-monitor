@@ -31,19 +31,28 @@ func runProcess(
     task.standardOutput = output
     task.standardError = FileHandle.nullDevice
 
-    return await withCheckedContinuation { continuation in
-        task.terminationHandler = { finished in
-            let succeeded = finished.terminationStatus == 0 && finished.terminationReason == .exit
-            continuation.resume(returning: succeeded ? try? Data(contentsOf: outputURL) : nil)
+    @Sendable func stop() {
+        if task.isRunning { kill(task.processIdentifier, SIGKILL) }
+    }
+
+    return await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+            task.terminationHandler = { finished in
+                let succeeded = finished.terminationStatus == 0 && finished.terminationReason == .exit
+                continuation.resume(returning: succeeded ? try? Data(contentsOf: outputURL) : nil)
+            }
+            do {
+                try Task.checkCancellation()
+                try task.run()
+            } catch {
+                continuation.resume(returning: nil)
+                return
+            }
+            // Cancellation can arrive between checking the flag and launching.
+            if Task.isCancelled { stop() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         }
-        do {
-            try task.run()
-        } catch {
-            continuation.resume(returning: nil)
-            return
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            if task.isRunning { kill(task.processIdentifier, SIGKILL) }
-        }
+    } onCancel: {
+        stop()
     }
 }

@@ -125,15 +125,13 @@ final class SamplingTests: XCTestCase {
         XCTAssertFalse(ProcessSampler.canReadMetadata("/Users/example/Documents/Editor.app"))
         XCTAssertFalse(ProcessSampler.canReadMetadata("/Volumes/Work/Editor.app"))
         XCTAssertTrue(ProcessSampler.canReadMetadata("/Applications/Editor.app"))
-        let rows = ProcessSampler.parseRows("""
-        50 512 /A/Editor.app/Contents/MacOS/Editor
-        20 512 /A/Editor.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper
-        60 1048576 /B/Editor.app/Contents/MacOS/Editor
-        2 50 /usr/libexec/mds
-        3 50 /usr/libexec/mdworker
-        nan 0 /bad
-        -1 0 /bad
-        """)
+        let rows: [ProcessSampler.ProcessRow] = [
+            .init(executablePath: "/A/Editor.app/Contents/MacOS/Editor", cpu: 50, rssKB: 512),
+            .init(executablePath: "/A/Editor.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", cpu: 20, rssKB: 512),
+            .init(executablePath: "/B/Editor.app/Contents/MacOS/Editor", cpu: 60, rssKB: 1048576),
+            .init(executablePath: "/usr/libexec/mds", cpu: 2, rssKB: 50),
+            .init(executablePath: "/usr/libexec/mdworker", cpu: 3, rssKB: 50)
+        ]
         let tops = await ProcessSampler().summarize(rows, count: 5)
         let result = try XCTUnwrap(tops)
         XCTAssertEqual(result.cpu.map(\.cpu), [70, 60, 5])
@@ -144,6 +142,29 @@ final class SamplingTests: XCTestCase {
         XCTAssertEqual(result.cpu.first?.memoryGB, 1.0 / 1024)
         XCTAssertEqual(result.memory.first?.cpu, 60)
         XCTAssertEqual(Set(result.cpu.map(\.id)).count, 3)
+    }
+
+    func testNativeSamplerFindsItsOwnBundleAndResidentMemory() async throws {
+        let path = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+        let tops = await ProcessSampler().sampleTops(count: .max)
+        let host = try XCTUnwrap(tops?.memory.first { entry in
+            guard let bundle = entry.bundlePath, bundle.hasSuffix("/System Monitor.app") else { return false }
+            // libproc includes /private for temporary paths and Foundation may omit it.
+            return URL(fileURLWithPath: bundle).resolvingSymlinksInPath().path == path
+        })
+        XCTAssertGreaterThan(host.memoryGB, 0)
+        XCTAssertTrue(host.cpu.isFinite && host.cpu >= 0)
+        XCTAssertGreaterThan(ProcessSampler.ticksPerSecond, 0)
+    }
+
+    func testCancellingProcessRunnerStopsTheCommand() async throws {
+        let command = Task { await runProcess("/bin/sleep", ["5"], timeout: 10) }
+        try await Task.sleep(for: .milliseconds(100))
+        let cancelled = ContinuousClock.now
+        command.cancel()
+        let result = await command.value
+        XCTAssertNil(result)
+        XCTAssertLessThan(cancelled.duration(to: .now), .seconds(2))
     }
 
     func testProcessRunnerHandlesFullOutputFailuresAndTimeout() async throws {

@@ -9,13 +9,12 @@ final class MetricsService: ObservableObject {
     static let interval: TimeInterval = 2
 
     @Published private(set) var snapshot: Snapshot?
-    @Published private(set) var processes = TopProcesses()
+    @Published private(set) var processes: TopProcesses?
     @Published private(set) var claude: WeeklyUsage?
     @Published private(set) var codex: WeeklyUsage?
     @Published private(set) var claudeInstalled = false
 
     private let system = SystemSampler()
-    private let process = ProcessSampler()
     private let codexSampler = CodexSampler()
     private var loop: Task<Void, Never>?
     private var processLoop: Task<Void, Never>?
@@ -24,7 +23,7 @@ final class MetricsService: ObservableObject {
     private var checkingConfig = false
     private var lastCheck = Date.distantPast
     private var allowance = ClaudeAllowance()
-    private var fetching = false
+    private var cliTask: Task<Void, Never>?
 
     func start() {
         guard loop == nil else { return }
@@ -44,23 +43,32 @@ final class MetricsService: ObservableObject {
         }
     }
 
-    /// The process list is only ever read by the panel, so `ps` runs only while it is
-    /// open. The last rows stay, so reopening isn't blank.
+    /// Keep the last rows for reopening, but stop sampling as soon as the panel closes.
     func setPanelVisible(_ visible: Bool) {
         processLoop?.cancel()
         processLoop = nil
         guard visible else { return }
 
         processLoop = Task { [weak self] in
+            let process = ProcessSampler()
             while !Task.isCancelled {
                 guard let self else { return }
-                let tops = await self.process.sampleTops()
+                let tops = await process.sampleTops()
                 guard !Task.isCancelled else { return }
                 if let tops { self.processes = tops }
+                else if self.processes == nil { self.processes = TopProcesses() }
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
         refreshUsage(forceCheck: true)
+    }
+
+    func claudePreferenceChanged() {
+        if AppPreferences.shared.allowClaudeCLI {
+            refreshUsage(forceCheck: true)
+        } else {
+            cliTask?.cancel()
+        }
     }
 
     private func refreshUsage(forceCheck: Bool = false) {
@@ -84,16 +92,24 @@ final class MetricsService: ObservableObject {
             checkingConfig = false
             claude = allowance.updated(current: claude, config: config, now: Date())
             claudeInstalled = path != nil || claude != nil
-            guard let path else { return }
-            let start = Date()
-            guard !fetching, allowance.shouldFetch(usage: claude, panelOpen: processLoop != nil, now: start) else { return }
-            fetching = true
-            allowance.attemptedAt = start
-            let account = allowance.account
-            defer { fetching = false }
-            guard let usage = await ClaudeSampler.fetch(path) else { return }
+            guard let path, cliTask == nil, allowance.shouldFetch(
+                cliEnabled: AppPreferences.shared.allowClaudeCLI,
+                usage: claude, panelOpen: processLoop != nil, now: Date()
+            ) else { return }
+            fetchClaudeUsage(path)
+        }
+    }
+
+    private func fetchClaudeUsage(_ path: String) {
+        let start = Date()
+        allowance.attemptedAt = start
+        let account = allowance.account
+        cliTask = Task {
+            defer { cliTask = nil }
+            guard !Task.isCancelled, let usage = await ClaudeSampler.fetch(path), !Task.isCancelled else { return }
             // The account or the saved value can change during a slow command.
             let latest = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value
+            guard !Task.isCancelled else { return }
             let finished = Date()
             claude = allowance.updated(current: claude, config: latest, now: finished)
             if account == latest?.account, account == allowance.account, !usage.isExpired(at: finished),
@@ -126,7 +142,8 @@ struct ClaudeAllowance {
         return current
     }
 
-    func shouldFetch(usage: WeeklyUsage?, panelOpen: Bool, now: Date) -> Bool {
+    func shouldFetch(cliEnabled: Bool, usage: WeeklyUsage?, panelOpen: Bool, now: Date) -> Bool {
+        guard cliEnabled else { return false }
         if let usage, now.timeIntervalSince(usage.readAt) < WeeklyUsage.staleAfter { return false }
         // Leave the first 30 s at login alone, unless the user opened the panel.
         guard let attemptedAt else { return panelOpen || !(0..<30).contains(now.timeIntervalSince(startedAt)) }

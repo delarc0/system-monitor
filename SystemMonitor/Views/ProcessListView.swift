@@ -8,8 +8,7 @@ struct ProcessListView: View {
     }
 
     @State private var sortBy: Column = .cpu
-    let topCPU: [ProcessEntry]
-    let topMemory: [ProcessEntry]
+    let processes: TopProcesses?
 
     @Environment(\.colorScheme) private var scheme
     private var ink: PlotInk { PlotInk(scheme: scheme) }
@@ -48,16 +47,29 @@ struct ProcessListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
-                Text("Processes").fontWeight(.semibold)
+                Button(action: ProcessActions.openActivityMonitor) {
+                    HStack(spacing: 4) {
+                        Text("My processes").fontWeight(.semibold)
+                        Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(ink.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Your account only. Open Activity Monitor to see system services.")
+                .accessibilityHint("Opens Activity Monitor")
                 Spacer()
                 sort(.cpu, width: 65)
                 sort(.memory, width: 74)
             }
             .padding(.bottom, 2)
 
-            let items = sortBy == .cpu ? topCPU : topMemory
+            let items = (sortBy == .cpu ? processes?.cpu : processes?.memory) ?? []
             if items.isEmpty {
-                Text("No data").font(.caption).foregroundStyle(ink.secondary)
+                // Reserve five 22-point rows and their gaps during the initial CPU sample.
+                Text(processes == nil ? "Measuring…" : "No data")
+                    .font(.caption)
+                    .foregroundStyle(ink.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 5 * 22 + 4 * 3)
             } else {
                 ForEach(items) { entry in
                     Button {
