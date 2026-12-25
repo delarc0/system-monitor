@@ -7,6 +7,18 @@
         <language>en</language>
 
         <item>
+            <title>Version 0.7.0</title>
+            <sparkle:version>8</sparkle:version>
+            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <pubDate>Fri, 25 Dec 2026 22:24:09 +0000</pubDate>
+            <enclosure
+                url="https://github.com/delarc0/system-monitor/releases/download/v0.7.0/SystemMonitor-0.7.0.zip"
+                sparkle:edSignature="nNMs8u83uguwrIVypT1Uq9gtJc3KoKk/lRxpx2ZYfMGNOdsulJmL2xEKATUfBp74WxYrjk0MM8Nxlact5shEBA==" length="1901932"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 0.6.0</title>
             <sparkle:version>7</sparkle:version>
             <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
