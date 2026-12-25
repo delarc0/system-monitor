@@ -90,7 +90,8 @@ final class MetricsService: ObservableObject {
             let latest = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value
             let finished = Date()
             claude = allowance.updated(current: claude, config: latest, now: finished)
-            if account == allowance.account, !usage.isExpired(at: finished), (claude?.readAt ?? .distantPast) < start {
+            if account == latest?.account, account == allowance.account, !usage.isExpired(at: finished),
+               (claude?.readAt ?? .distantPast) < start {
                 claude = usage
             }
         }
@@ -106,9 +107,11 @@ struct ClaudeAllowance {
     init(startedAt: Date = Date()) { self.startedAt = startedAt }
 
     mutating func updated(current: ClaudeUsage?, config: ClaudeSampler.Config?, now: Date) -> ClaudeUsage? {
-        let saved = config?.usage(now: now)
-        if account != config?.account {
-            account = config?.account
+        // A missing file or account is a logout. A failed read cannot establish either.
+        guard let config else { return current?.isExpired(at: now) == false ? current : nil }
+        let saved = config.usage(now: now)
+        if account != config.account {
+            account = config.account
             attemptedAt = nil
             return saved
         }

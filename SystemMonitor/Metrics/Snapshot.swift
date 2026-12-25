@@ -42,8 +42,8 @@ struct GPUSample {
 }
 
 struct NetworkSample {
-    var downloadBps: Double
-    var uploadBps: Double
+    var downloadBps: Double?
+    var uploadBps: Double?
     var downloadHistory: [Double]
     var uploadHistory: [Double]
 }
@@ -62,6 +62,8 @@ struct DiskSample {
 struct ClaudeUsage: Sendable {
     static let week: TimeInterval = 7 * 86_400
     static let staleAfter: TimeInterval = 15 * 60
+    // Outlast the closed panel's 30-minute retry without carrying a reading indefinitely.
+    static let maxAgeWithoutReset: TimeInterval = 60 * 60
 
     var percent: Double            // weekly allowance used, 0..100
     var resets: String?            // as Claude Code words it, no year or zone
@@ -74,7 +76,7 @@ struct ClaudeUsage: Sendable {
     }
 
     func isExpired(at now: Date) -> Bool {
-        now < readAt || now >= (resetAt ?? readAt.addingTimeInterval(Self.staleAfter))
+        now < readAt || now >= (resetAt ?? readAt.addingTimeInterval(Self.maxAgeWithoutReset))
     }
 }
 

@@ -40,12 +40,16 @@ struct NetworkChartView: View {
             .frame(height: 56)
 
             HStack(spacing: 14) {
-                Label(formatByteRate(sample.downloadBps), systemImage: "arrow.down")
-                    .foregroundStyle(colorScheme == .dark ? Color.blue : Color(red: 0, green: 0.32, blue: 0.68))
-                    .accessibilityLabel("Download \(formatByteRate(sample.downloadBps))")
-                Label(formatByteRate(sample.uploadBps), systemImage: "arrow.up")
-                    .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.55, green: 0.28, blue: 0))
-                    .accessibilityLabel("Upload \(formatByteRate(sample.uploadBps))")
+                if let down = sample.downloadBps, let up = sample.uploadBps {
+                    Label(formatByteRate(down), systemImage: "arrow.down")
+                        .foregroundStyle(colorScheme == .dark ? Color.blue : Color(red: 0, green: 0.32, blue: 0.68))
+                        .accessibilityLabel("Download \(formatByteRate(down))")
+                    Label(formatByteRate(up), systemImage: "arrow.up")
+                        .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.55, green: 0.28, blue: 0))
+                        .accessibilityLabel("Upload \(formatByteRate(up))")
+                } else {
+                    Text("Network data unavailable").foregroundStyle(.secondary)
+                }
                 Spacer()
             }
             .font(.system(.caption, design: .monospaced))

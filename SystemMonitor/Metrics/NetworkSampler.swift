@@ -4,26 +4,32 @@ import Foundation
 /// NET_RT_IFLIST2 can truncate byte counters to 32 bits even though its fields
 /// are UInt64. The link MIB returns full totals in a single array of fixed records.
 final class NetworkSampler {
+    typealias Counters = (in: [String: UInt64], out: [String: UInt64])
+
     private var downloadRate = RateCounter()
     private var uploadRate = RateCounter()
     private var downloadHistory: [Double] = []
     private var uploadHistory: [Double] = []
 
     func sample() -> NetworkSample {
-        let now = Date()
-        let counters = readCounters()
-        let down = downloadRate.rate(counters.in, now: now)
-        let up = uploadRate.rate(counters.out, now: now)
+        sample(readCounters(), now: Date())
+    }
+
+    func sample(_ counters: Counters?, now: Date) -> NetworkSample {
+        // A failed read says nothing about traffic. Keep the last good baseline
+        // so the next successful read measures the entire elapsed interval.
+        let down = counters.flatMap { downloadRate.rate($0.in, now: now) }
+        let up = counters.flatMap { uploadRate.rate($0.out, now: now) }
         if let down, let up {
             downloadHistory.pushToHistory(down)
             uploadHistory.pushToHistory(up)
-        } else {
+        } else if counters != nil {
             downloadHistory.removeAll(keepingCapacity: true)
             uploadHistory.removeAll(keepingCapacity: true)
         }
         return NetworkSample(
-            downloadBps: down ?? 0,
-            uploadBps: up ?? 0,
+            downloadBps: down,
+            uploadBps: up,
             downloadHistory: downloadHistory,
             uploadHistory: uploadHistory
         )
@@ -37,11 +43,11 @@ final class NetworkSampler {
         "utun", "ipsec", "awdl", "llw", "anpi", "ap", "bridge", "gif", "stf", "feth", "vmenet"
     ]
 
-    func readCounters() -> (in: [String: UInt64], out: [String: UInt64]) {
+    func readCounters() -> Counters? {
         var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, 0, IFDATA_GENERAL]
         let stride = MemoryLayout<ifmibdata>.stride
         var length = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &length, nil, 0) == 0, length > 0 else { return ([:], [:]) }
+        guard sysctl(&mib, u_int(mib.count), nil, &length, nil, 0) == 0, length > 0 else { return nil }
 
         // Leave room for an interface that comes up between the size and data reads.
         var records = [ifmibdata](repeating: ifmibdata(), count: length / stride + 1)
@@ -49,7 +55,7 @@ final class NetworkSampler {
             length = raw.count
             return sysctl(&mib, u_int(mib.count), raw.baseAddress, &length, nil, 0)
         }
-        guard result == 0 else { return ([:], [:]) }
+        guard result == 0, length > 0, length.isMultiple(of: stride) else { return nil }
 
         var incoming: [String: UInt64] = [:]
         var outgoing: [String: UInt64] = [:]

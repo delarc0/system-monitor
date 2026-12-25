@@ -76,6 +76,20 @@ enum ClaudeSampler {
         let cachedUsageUtilization: Saved?
         let oauthAccount: Account?
 
+        private enum CodingKeys: CodingKey { case oauthAccount, cachedUsageUtilization }
+
+        init() {
+            oauthAccount = nil
+            cachedUsageUtilization = nil
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            oauthAccount = try values.decodeIfPresent(Account.self, forKey: .oauthAccount)
+            // A change in the usage format must not look like a logout.
+            cachedUsageUtilization = try? values.decode(Saved.self, forKey: .cachedUsageUtilization)
+        }
+
         struct Account: Decodable {
             let accountUuid: String?
         }
@@ -104,11 +118,11 @@ enum ClaudeSampler {
             guard readAt <= now, now.timeIntervalSince(readAt) < ClaudeUsage.week else { return nil }
             let reset = week.resetsAt.flatMap { text in
                 (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
-                    ?? (try? Date.ISO8601FormatStyle().parse(text))
+                    ?? (try? Date.ISO8601FormatStyle().parse(text.replacing(/\.\d+/, with: "")))
             }
             if let reset {
                 guard reset > now, reset.timeIntervalSince(readAt) <= ClaudeUsage.week + 1 else { return nil }
-            } else if now.timeIntervalSince(readAt) >= ClaudeUsage.staleAfter {
+            } else if now.timeIntervalSince(readAt) >= ClaudeUsage.maxAgeWithoutReset {
                 // With no usable boundary we can't tell which week an old reading belongs to.
                 return nil
             }
@@ -124,8 +138,11 @@ enum ClaudeSampler {
     static func readSaved() -> Config? {
         let directory = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory()
         let url = URL(fileURLWithPath: directory).appendingPathComponent(".claude.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return parseSaved(data)
+        do {
+            return parseSaved(try Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return Config()
+        } catch { return nil }
     }
 
     static func parseSaved(_ data: Data) -> Config? {

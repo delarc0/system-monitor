@@ -37,9 +37,9 @@ final class SamplingTests: XCTestCase {
 
     func testNetworkTotalsMatchNetstatAcrossFourGiB() async throws {
         let network = NetworkSampler()
-        let before = network.readCounters()
+        let before = try XCTUnwrap(network.readCounters())
         let data = await runProcess("/usr/sbin/netstat", ["-ibn"], environment: ["LC_ALL": "C"], timeout: 5)
-        let after = network.readCounters()
+        let after = try XCTUnwrap(network.readCounters())
         let output = String(decoding: try XCTUnwrap(data), as: UTF8.self)
         var checked = 0
         for line in output.split(separator: "\n") {
@@ -55,6 +55,25 @@ final class SamplingTests: XCTestCase {
             checked += 1
         }
         if checked == 0 { throw XCTSkip("No active Ethernet/Wi-Fi port has received 4 GiB yet") }
+    }
+
+    func testFailedNetworkReadLeavesLastGoodBaselineIntact() {
+        let network = NetworkSampler()
+        let now = Date()
+        func tick(_ seconds: TimeInterval, _ bytes: UInt64?) -> NetworkSample {
+            network.sample(bytes.map { (["en0": $0], ["en0": 2 * $0]) }, now: now.addingTimeInterval(seconds))
+        }
+        XCTAssertNil(tick(0, 100).downloadBps)
+        XCTAssertEqual(tick(2, 300).downloadBps, 100)
+        let missed = tick(4, nil)
+        XCTAssertNil(missed.downloadBps)
+        XCTAssertNil(missed.uploadBps)
+        XCTAssertEqual(missed.downloadHistory, [100])
+        let recovered = tick(6, 700)
+        XCTAssertEqual(recovered.downloadBps, 100)
+        XCTAssertEqual(recovered.uploadBps, 200)
+        XCTAssertEqual(tick(8, 700).downloadBps, 0)
+        XCTAssertTrue(tick(40, 800).downloadHistory.isEmpty)
     }
 
     func testSustainedTransferCrossingFourGiBAndCounterReset() {

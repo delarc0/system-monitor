@@ -31,7 +31,7 @@ Builds, installs to `/Applications` and launches. See [AGENTS.md](AGENTS.md).
 
 Claude Code saves its last usage reading in `~/.claude.json`, and a running Claude Code process rewrites it about every 5 minutes. The app reads that file every 30 seconds, which costs almost nothing and needs no credentials.
 
-When that reading is over 15 minutes old, the app runs `claude -p /usage` at background priority, at most every 30 minutes, or every 5 if the panel is open. Readings expire at the weekly reset or when you switch accounts. If the reset time is unavailable, the app drops the reading after 15 minutes.
+When that reading is over 15 minutes old, the app runs `claude -p /usage` at background priority, at most every 30 minutes, or every 5 if the panel is open. Readings expire at the weekly reset or when you switch accounts. If the reset time is unavailable, the app keeps the reading for up to one hour so the next background check has time to run.
 
 Neither source is documented. If both change, the row says "no data" rather than a wrong number.
 

@@ -38,7 +38,26 @@ final class AllowanceTests: XCTestCase {
         XCTAssertNil(state.updated(current: held, config: current, now: reset))
         let changed = try config("b", percent: 10)
         XCTAssertEqual(state.updated(current: held, config: changed, now: now)?.percent, 10)
-        XCTAssertNil(state.updated(current: held, config: nil, now: now))
+        XCTAssertNil(state.updated(current: held, config: ClaudeSampler.Config(), now: now))
+    }
+
+    func testReadErrorsPreserveIdentityButDoNotExtendTheWeek() throws {
+        let current = try config("a")
+        var state = ClaudeAllowance(startedAt: now)
+        let held = try XCTUnwrap(state.updated(current: nil, config: current, now: now))
+        state.attemptedAt = now
+        let malformed = #"{"oauthAccount":{"accountUuid":"a"},"cachedUsageUtilization":{"fetchedAtMs":"changed"}}"#
+        let partial = try XCTUnwrap(ClaudeSampler.parseSaved(Data(malformed.utf8)))
+        XCTAssertEqual(partial.account, "a")
+        XCTAssertNil(partial.usage(now: now))
+        XCTAssertEqual(state.updated(current: held, config: partial, now: now)?.percent, 60)
+        XCTAssertEqual(state.updated(current: held, config: nil, now: now)?.percent, 60)
+        XCTAssertEqual(state.account, "a")
+        XCTAssertEqual(state.attemptedAt, now)
+        XCTAssertNil(state.updated(current: held, config: nil, now: try XCTUnwrap(held.resetAt)))
+        let logout = try XCTUnwrap(ClaudeSampler.parseSaved(Data("{}".utf8)))
+        XCTAssertNil(state.updated(current: held, config: logout, now: now))
+        XCTAssertNil(state.account)
     }
 
     func testCLIHandlesDecimalsJanuaryAndUnknownResets() throws {
@@ -50,9 +69,21 @@ final class AllowanceTests: XCTestCase {
         let reset = try XCTUnwrap(usage.resetAt)
         XCTAssertNil(ClaudeSampler.parse(line, now: reset.addingTimeInterval(1)))
         XCTAssertNil(ClaudeSampler.parse("Current week (all models): 99% used · resets Dec 31 at 4pm (UTC)", now: reset))
-        let noReset = try XCTUnwrap(ClaudeSampler.parse("Current week (all models): 55% used", now: now))
-        XCTAssertFalse(noReset.isExpired(at: now))
-        XCTAssertTrue(noReset.isExpired(at: now.addingTimeInterval(ClaudeUsage.staleAfter)))
+    }
+
+    func testUnknownResetOutlastsBackgroundRetryButExpiresAfterOneHour() throws {
+        let saved = #"{"oauthAccount":{"accountUuid":"a"},"cachedUsageUtilization":{"accountUuid":"a","fetchedAtMs":1794063600000,"utilization":{"seven_day":{"utilization":55,"resets_at":"unknown"}}}}"#
+        let config = try XCTUnwrap(ClaudeSampler.parseSaved(Data(saved.utf8)))
+        let cli = try XCTUnwrap(ClaudeSampler.parse("Current week (all models): 55% used", now: now))
+        let retry = now.addingTimeInterval(1800)
+        let end = now.addingTimeInterval(3600)
+        var state = ClaudeAllowance(startedAt: now)
+        state.attemptedAt = now
+        XCTAssertTrue(state.shouldFetch(usage: cli, panelOpen: false, now: retry))
+        XCTAssertFalse(cli.isExpired(at: retry.addingTimeInterval(120)))
+        XCTAssertTrue(cli.isExpired(at: end))
+        XCTAssertNotNil(config.usage(now: retry))
+        XCTAssertNil(config.usage(now: end))
     }
 
     func testSavedReadingAndRetryCadenceBoundExpensiveFallback() throws {
