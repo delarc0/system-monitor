@@ -2,7 +2,7 @@
 
 Native macOS menu bar system monitor. Swift/SwiftUI + AppKit. Live CPU, GPU,
 memory, disk and network, colour-coded in the menu bar with a panel one click
-away, plus the weekly Claude Code allowance. Public repo: `github.com/delarc0/system-monitor`.
+away, plus weekly Claude Code and Codex usage. Public repo: `github.com/delarc0/system-monitor`.
 
 ## Ownership / identity
 
@@ -71,6 +71,12 @@ old. Not the status line
 JSON, which only moves in an interactive CLI session and read a stale 0% on a Mac driven
 through the Agent SDK. Not the OAuth usage endpoint: undocumented, and it means reading
 the login token from the keychain, which Anthropic's terms restrict.
+
+`CodexSampler` looks for the newest local Codex `token_count` event from the
+shared usage check. The seven-day window can be primary or secondary, so match
+10,080 minutes. Sessions also contain conversation text. Keep the reads bounded,
+leave the contents out of logs, and ignore other limit pools. No Codex CLI,
+account or network access. The latest local session can lag an account change.
 
 `MenuBarController` exists because SwiftUI's `MenuBarExtra` flattens per-segment
 colours to the menu bar's template tint. The title is built as an

@@ -2,8 +2,8 @@
 
 Instructions for a coding agent (Claude Code, etc.) asked to install System
 Monitor on this Mac. Follow them top to bottom. System Monitor is a native macOS
-menu bar app showing live CPU, GPU, memory, disk and network usage, plus the weekly
-Claude Code allowance. No account and no permissions to grant.
+menu bar app showing live CPU, GPU, memory, disk and network usage, plus weekly
+Claude Code and Codex usage. No account and no permissions to grant.
 
 ## TL;DR
 
@@ -46,9 +46,9 @@ distributing the app to other machines.
    main window: it is an `LSUIElement` app.
 
 3. **Tell the human what they got.** Click the menu bar reading for the panel.
-   The gear in the panel opens Settings. The Claude row needs no setup: it fills
-   from Claude Code's saved usage or its CLI and stays hidden if neither
-   is available. If they want it to survive a reboot they must turn
+   The gear in the panel opens Settings. Claude Code and Codex appear automatically
+   when available. Codex needs a recent local weekly reading. It uses the ends
+   of local session logs, as described in the README. If they want it to survive a reboot they must turn
    on **Launch at login** in Settings, which you cannot do for them because it
    is a `SMAppService` registration owned by the app.
 
