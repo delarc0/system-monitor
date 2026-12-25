@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// The panel, system counters and Claude usage have independent schedules.
+/// The panel, system counters and weekly usage have independent schedules.
 /// Only publishing the results needs to run on the main actor.
 @MainActor
 final class MetricsService: ObservableObject {
@@ -10,11 +10,13 @@ final class MetricsService: ObservableObject {
 
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var processes = TopProcesses()
-    @Published private(set) var claude: ClaudeUsage?
+    @Published private(set) var claude: WeeklyUsage?
+    @Published private(set) var codex: WeeklyUsage?
     @Published private(set) var claudeInstalled = false
 
     private let system = SystemSampler()
     private let process = ProcessSampler()
+    private let codexSampler = CodexSampler()
     private var loop: Task<Void, Never>?
     private var processLoop: Task<Void, Never>?
     private var activity: NSObjectProtocol?
@@ -36,7 +38,7 @@ final class MetricsService: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if let snapshot = await self.system.sample() { self.snapshot = snapshot }
-                self.refreshClaude()
+                self.refreshUsage()
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
@@ -58,11 +60,14 @@ final class MetricsService: ObservableObject {
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
-        refreshClaude(forceCheck: true)
+        refreshUsage(forceCheck: true)
     }
 
-    private func refreshClaude(forceCheck: Bool = false) {
+    private func refreshUsage(forceCheck: Bool = false) {
         let now = Date()
+        if let codex, !CodexSampler.isCurrent(codex, at: now) {
+            self.codex = nil
+        }
         if claude?.isExpired(at: now) == true {
             claude = nil
             lastCheck = .distantPast
@@ -75,6 +80,7 @@ final class MetricsService: ObservableObject {
             let (path, config) = await Task.detached(priority: .utility) {
                 (ClaudeSampler.binaryPath, ClaudeSampler.readSaved())
             }.value
+            codex = await codexSampler.sample()
             checkingConfig = false
             claude = allowance.updated(current: claude, config: config, now: Date())
             claudeInstalled = path != nil || claude != nil
@@ -106,7 +112,7 @@ struct ClaudeAllowance {
 
     init(startedAt: Date = Date()) { self.startedAt = startedAt }
 
-    mutating func updated(current: ClaudeUsage?, config: ClaudeSampler.Config?, now: Date) -> ClaudeUsage? {
+    mutating func updated(current: WeeklyUsage?, config: ClaudeSampler.Config?, now: Date) -> WeeklyUsage? {
         // A missing file or account is a logout. A failed read cannot establish either.
         guard let config else { return current?.isExpired(at: now) == false ? current : nil }
         let saved = config.usage(now: now)
@@ -120,8 +126,8 @@ struct ClaudeAllowance {
         return current
     }
 
-    func shouldFetch(usage: ClaudeUsage?, panelOpen: Bool, now: Date) -> Bool {
-        if let usage, now.timeIntervalSince(usage.readAt) < ClaudeUsage.staleAfter { return false }
+    func shouldFetch(usage: WeeklyUsage?, panelOpen: Bool, now: Date) -> Bool {
+        if let usage, now.timeIntervalSince(usage.readAt) < WeeklyUsage.staleAfter { return false }
         // Leave the first 30 s at login alone, unless the user opened the panel.
         guard let attemptedAt else { return panelOpen || !(0..<30).contains(now.timeIntervalSince(startedAt)) }
         let retry: TimeInterval = panelOpen ? 5 * 60 : 30 * 60

@@ -3,12 +3,12 @@ import SwiftUI
 struct PlotInk {
     let scheme: ColorScheme
     private var dark: Bool { scheme == .dark }
-    var line: Color { dark ? Color(red: 0.30, green: 0.76, blue: 1) : Color(red: 0.00, green: 0.35, blue: 0.79) }
-    var gpu: Color { dark ? Color(red: 0.73, green: 0.61, blue: 1) : Color(red: 0.43, green: 0.22, blue: 0.76) }
-    var memory: Color { dark ? Color(red: 0.27, green: 0.85, blue: 0.68) : Color(red: 0.00, green: 0.43, blue: 0.35) }
-    var reverse: Color { dark ? Color(red: 1, green: 0.66, blue: 0.39) : Color(red: 0.67, green: 0.25, blue: 0.03) }
-    var warning: Color { dark ? Color(red: 1, green: 0.52, blue: 0.48) : Color(red: 0.72, green: 0.10, blue: 0.12) }
-    var secondary: Color { Color.primary.opacity(dark ? 0.72 : 0.68) }
+    var line: Color { dark ? Color(red: 0.38, green: 0.81, blue: 1) : Color(red: 0.00, green: 0.24, blue: 0.63) }
+    var gpu: Color { dark ? Color(red: 0.79, green: 0.69, blue: 1) : Color(red: 0.36, green: 0.17, blue: 0.69) }
+    var memory: Color { dark ? Color(red: 0.27, green: 0.85, blue: 0.68) : Color(red: 0.00, green: 0.34, blue: 0.26) }
+    var reverse: Color { dark ? Color(red: 1, green: 0.72, blue: 0.46) : Color(red: 0.54, green: 0.18, blue: 0.01) }
+    var warning: Color { dark ? Color(red: 1, green: 0.62, blue: 0.6) : Color(red: 0.63, green: 0.08, blue: 0.09) }
+    var secondary: Color { Color.primary.opacity(dark ? 0.81 : 0.76) }
 }
 
 /// All series end at the same tick. The cursor snaps to actual samples,
@@ -116,8 +116,8 @@ struct LoadChart: View {
                 Text(label).font(.system(size: 12, weight: .medium))
             }
             HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text(String(format: "%.0f", value)).font(.system(size: 27, weight: .medium)).monospacedDigit()
-                Text("%").font(.system(size: 16, weight: .medium)).foregroundStyle(ink.secondary)
+                Text(String(format: "%.0f", value)).font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                Text("%").font(.system(size: 15, weight: .medium)).foregroundStyle(ink.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,7 +154,7 @@ struct LoadChart: View {
         if let latest = points.last {
             if shaded, points.count > 1 {
                 traceArea(points, baseline: height).fill(
-                    LinearGradient(colors: [color.opacity(0.23), color.opacity(0.015)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [color.opacity(0.28), color.opacity(0.015)], startPoint: .top, endPoint: .bottom)
                 )
             }
             traceLine(points).stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round, dash: dash))
@@ -165,7 +165,10 @@ struct LoadChart: View {
                     .frame(width: 6, height: 6)
                     .position(spot)
             } else if selection == nil {
-                Circle().fill(color).frame(width: 5, height: 5).position(latest)
+                Circle().fill(color)
+                    .frame(width: 5, height: 5)
+                    .background { Circle().fill(color.opacity(0.19)).padding(-2.5) }
+                    .position(latest)
             }
         }
     }
@@ -203,7 +206,9 @@ struct LevelMeter: View {
             let fraction = max(0, min(percent / 100, 1))
             Capsule().fill(Color.primary.opacity(0.11))
                 .overlay(alignment: .leading) {
-                    Capsule().fill(color).frame(width: width * fraction)
+                    Capsule()
+                        .fill(color.gradient)
+                        .frame(width: width * fraction)
                 }
                 .overlay(alignment: .leading) {
                     if let marker {
@@ -214,7 +219,7 @@ struct LevelMeter: View {
                     }
                 }
         }
-        .frame(height: 5)
+        .frame(height: 6)
         .accessibilityHidden(true)
     }
 }

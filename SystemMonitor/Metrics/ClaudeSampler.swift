@@ -16,7 +16,7 @@ enum ClaudeSampler {
         return (paths + extra).first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func fetch(_ binaryPath: String) async -> ClaudeUsage? {
+    static func fetch(_ binaryPath: String) async -> WeeklyUsage? {
         // Never run in a project or reuse a previous run's settings.
         let files = FileManager.default
         let directory = files.temporaryDirectory.appendingPathComponent("sysmon-\(UUID())")
@@ -36,20 +36,20 @@ enum ClaudeSampler {
     }
 
     /// Reads `Current week (all models): 57% used · resets Nov 11 at 4pm (Europe/Stockholm)`.
-    static func parse(_ text: String, now: Date) -> ClaudeUsage? {
+    static func parse(_ text: String, now: Date) -> WeeklyUsage? {
         guard let line = text.split(whereSeparator: \.isNewline).first(where: { $0.contains("Current week (all models)") }),
               let match = line.firstMatch(of: /Current week \(all models\):\s*([0-9]+(?:\.[0-9]+)?)% used/),
               let percent = Double(match.1), (0...100).contains(percent) else { return nil }
 
         guard let resets = line.firstMatch(of: /resets (.+?)(?: \((.+)\))?$/) else {
-            return ClaudeUsage(percent: percent, resets: nil, resetAt: nil, readAt: now)
+            return WeeklyUsage(percent: percent, resets: nil, resetAt: nil, readAt: now)
         }
         let when = String(resets.1)
         let zone = resets.2.flatMap { TimeZone(identifier: String($0)) }
         let reset = resetDate(when, zone: zone ?? .current, now: now)
         // A slow command can return the previous week just after the boundary.
         if let reset, reset <= now { return nil }
-        return ClaudeUsage(percent: percent, resets: when, resetAt: reset, readAt: now)
+        return WeeklyUsage(percent: percent, resets: when, resetAt: reset, readAt: now)
     }
 
     /// CLI dates omit the year, including a January reset shown in December.
@@ -64,7 +64,7 @@ enum ClaudeSampler {
             formatter.dateFormat = format
             for y in (year - 1)...(year + 1) {
                 if let date = formatter.date(from: "\(y) \(text)"),
-                   abs(date.timeIntervalSince(now)) <= ClaudeUsage.week { return date }
+                   abs(date.timeIntervalSince(now)) <= WeeklyUsage.week { return date }
             }
         }
         return nil
@@ -111,24 +111,24 @@ enum ClaudeSampler {
             return id
         }
 
-        func usage(zone: TimeZone = .current, now: Date = Date()) -> ClaudeUsage? {
+        func usage(zone: TimeZone = .current, now: Date = Date()) -> WeeklyUsage? {
             guard let saved = cachedUsageUtilization, let account, saved.accountUuid == account,
                   let week = saved.utilization.sevenDay, (0...100).contains(week.utilization) else { return nil }
             let readAt = Date(timeIntervalSince1970: saved.fetchedAtMs / 1000)
-            guard readAt <= now, now.timeIntervalSince(readAt) < ClaudeUsage.week else { return nil }
+            guard readAt <= now, now.timeIntervalSince(readAt) < WeeklyUsage.week else { return nil }
             let reset = week.resetsAt.flatMap { text in
                 (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
                     ?? (try? Date.ISO8601FormatStyle().parse(text.replacing(/\.\d+/, with: "")))
             }
             if let reset {
-                guard reset > now, reset.timeIntervalSince(readAt) <= ClaudeUsage.week + 1 else { return nil }
-            } else if now.timeIntervalSince(readAt) >= ClaudeUsage.maxAgeWithoutReset {
+                guard reset > now, reset.timeIntervalSince(readAt) <= WeeklyUsage.week + 1 else { return nil }
+            } else if now.timeIntervalSince(readAt) >= WeeklyUsage.maxAgeWithoutReset {
                 // With no usable boundary we can't tell which week an old reading belongs to.
                 return nil
             }
-            return ClaudeUsage(
+            return WeeklyUsage(
                 percent: week.utilization,
-                resets: reset.map { resetText($0, zone: zone) },
+                resets: reset.map { WeeklyUsage.resetText($0, zone: zone) },
                 resetAt: reset,
                 readAt: readAt
             )
@@ -149,18 +149,5 @@ enum ClaudeSampler {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try? decoder.decode(Config.self, from: data)
-    }
-
-    /// Worded like `/usage`, so the row doesn't change depending on the source.
-    private static func resetText(_ date: Date, zone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone
-        formatter.amSymbol = "am"
-        formatter.pmSymbol = "pm"
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        formatter.dateFormat = calendar.component(.minute, from: date) == 0 ? "MMM d 'at' ha" : "MMM d 'at' h:mma"
-        return formatter.string(from: date)
     }
 }

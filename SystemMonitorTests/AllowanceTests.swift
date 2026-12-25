@@ -89,7 +89,7 @@ final class AllowanceTests: XCTestCase {
     func testSavedReadingAndRetryCadenceBoundExpensiveFallback() throws {
         var state = ClaudeAllowance(startedAt: now)
         let reading = try config("a").usage(now: now)
-        func due(_ seconds: TimeInterval, open: Bool = false, usage: ClaudeUsage? = nil) -> Bool {
+        func due(_ seconds: TimeInterval, open: Bool = false, usage: WeeklyUsage? = nil) -> Bool {
             state.shouldFetch(usage: usage, panelOpen: open, now: now.addingTimeInterval(seconds))
         }
         XCTAssertFalse(due(0))

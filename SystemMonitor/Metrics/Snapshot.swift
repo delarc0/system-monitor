@@ -59,7 +59,7 @@ struct DiskSample {
     var isLow: Bool { totalGB > 0 && freeGB < totalGB * 0.1 }
 }
 
-struct ClaudeUsage: Sendable {
+struct WeeklyUsage: Sendable {
     static let week: TimeInterval = 7 * 86_400
     static let staleAfter: TimeInterval = 15 * 60
     // Outlast the closed panel's 30-minute retry without carrying a reading indefinitely.
@@ -69,6 +69,19 @@ struct ClaudeUsage: Sendable {
     var resets: String?            // as Claude Code words it, no year or zone
     var resetAt: Date?
     var readAt: Date
+
+    /// Worded like `/usage`, so the row doesn't change depending on the source.
+    static func resetText(_ date: Date, zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.amSymbol = "am"
+        formatter.pmSymbol = "pm"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        formatter.dateFormat = calendar.component(.minute, from: date) == 0 ? "MMM d 'at' ha" : "MMM d 'at' h:mma"
+        return formatter.string(from: date)
+    }
 
     func weekElapsed(at now: Date) -> Double? {
         guard let resetAt else { return nil }

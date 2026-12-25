@@ -49,7 +49,7 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(rows.first?.executablePath.hasSuffix("Code Helper (Renderer)") ?? false)
     }
 
-    func testClaudeUsageParsesRealOutputAndNeverInventsZero() throws {
+    func testWeeklyUsageParsesRealOutputAndNeverInventsZero() throws {
         let formatter = ISO8601DateFormatter()
         let now = try XCTUnwrap(formatter.date(from: "2026-11-07T15:00:00Z"))
         let output = """
@@ -72,7 +72,7 @@ final class LogicTests: XCTestCase {
         XCTAssertNil(oddDate?.weekElapsed(at: now), "an unreadable reset only hides the pace")
     }
 
-    func testSavedClaudeUsageParsesRealShapeAndNeverInventsZero() throws {
+    func testSavedWeeklyUsageParsesRealShapeAndNeverInventsZero() throws {
         // 2026-11-07T15:00:00Z, four days before the reset.
         let config = """
             {"numStartups": 1, "oauthAccount": {"accountUuid": "x"}, "cachedUsageUtilization": {

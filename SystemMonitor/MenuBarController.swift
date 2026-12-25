@@ -35,6 +35,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         metrics.$snapshot
             .combineLatest(metrics.$claude, metrics.$claudeInstalled, prefs.$menuBarDisplay)
+            .combineLatest(metrics.$codex)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLabel() }
             .store(in: &cancellables)
@@ -127,14 +128,16 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         // The number carries the colour. Memory is coloured by the kernel's pressure
         // state, not its percentage: a Mac near 90% used is usually fine.
-        // First and in every display mode: it's the reading the bar exists for.
+        func appendUsage(_ label: String, _ usage: WeeklyUsage) {
+            let stale = Date().timeIntervalSince(usage.readAt) >= 3600
+            append(label, usage.percent, stale ? .tertiaryLabelColor : loadNSColor(usage.percent))
+        }
         if let claude = metrics.claude {
-            // Dimmed once the reads are failing, so an old number can't pass as current.
-            let isStale = Date().timeIntervalSince(claude.readAt) >= 3600
-            append("Claude", claude.percent, isStale ? .tertiaryLabelColor : loadNSColor(claude.percent))
+            appendUsage("Claude", claude)
         } else if metrics.claudeInstalled {
             attr.append(NSAttributedString(string: "Claude --", attributes: labelAttributes))
         }
+        if let codex = metrics.codex { appendUsage("Codex", codex) }
         append("CPU", snap.cpu.overall, loadNSColor(snap.cpu.overall))
         if prefs.menuBarDisplay == .cpuGpu || prefs.menuBarDisplay == .all, let gpu = snap.gpu.utilization {
             append("GPU", gpu, loadNSColor(gpu))
@@ -156,10 +159,16 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func tooltip(for snap: Snapshot) -> String {
-        var parts = [String(format: "CPU %.0f%%", snap.cpu.overall)]
-        if let claude = metrics.claude {
-            parts.insert(String(format: "Claude %.0f%%", claude.percent) + (claude.resets.map { ", resets \($0)" } ?? ""), at: 0)
+        var parts: [String] = []
+        func addUsage(_ label: String, _ usage: WeeklyUsage) {
+            let reset = usage.resets.map { ", resets \($0)" } ?? ""
+            let hours = Int(Date().timeIntervalSince(usage.readAt) / 3600)
+            let age = hours > 0 ? ", \(hours)h ago" : ""
+            parts.append(String(format: "%@ %.0f%%", label, usage.percent) + reset + age)
         }
+        if let claude = metrics.claude { addUsage("Claude", claude) }
+        if let codex = metrics.codex { addUsage("Codex", codex) }
+        parts.append(String(format: "CPU %.0f%%", snap.cpu.overall))
         if let gpu = snap.gpu.utilization { parts.append(String(format: "GPU %.0f%%", gpu)) }
         if let memory = snap.memory { parts.append(String(format: "Memory %.0f%%", memory.percent)) }
         if snap.disk.totalGB > 0 { parts.append(String(format: "Disk %.0f%%", snap.disk.percent)) }

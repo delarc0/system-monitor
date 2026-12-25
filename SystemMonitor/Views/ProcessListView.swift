@@ -25,9 +25,18 @@ struct ProcessListView: View {
                 }
                 Text(column == .cpu ? "CPU" : "Memory")
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 12, weight: active ? .semibold : .medium))
             .foregroundStyle(active ? ink.line : ink.secondary)
-            .frame(width: width, height: 22, alignment: .trailing)
+            .padding(.horizontal, 7)
+            .frame(height: 23)
+            .background {
+                if active {
+                    Capsule().fill(ink.line.opacity(0.12))
+                        .overlay { Capsule().strokeBorder(ink.line.opacity(0.22), lineWidth: 0.5) }
+                }
+            }
+            .padding(.trailing, -7)
+            .frame(width: width, alignment: .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
