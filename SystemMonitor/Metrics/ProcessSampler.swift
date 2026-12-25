@@ -68,7 +68,8 @@ actor ProcessSampler {
                     ProcessEntry(
                         id: "\(prefix)-\(key)",
                         name: value.app.name,
-                        value: metric(value),
+                        cpu: value.cpu,
+                        memoryGB: value.rssKB / 1024 / 1024,
                         bundlePath: value.app.bundlePath,
                         executablePath: value.path,
                         instances: value.count

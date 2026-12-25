@@ -88,6 +88,24 @@ final class SamplingTests: XCTestCase {
         XCTAssertNil(counter.rate(["en0": 2], now: now.addingTimeInterval(-1)))
     }
 
+    func testHistoryCursorSnapsToSamplesAndIgnoresUncollectedTime() {
+        var history = MetricHistory()
+        XCTAssertNil(history.offset(at: 59, width: 59))
+        history.cpu = [52, 48, 41]
+        XCTAssertNil(history.offset(at: 56, width: 59))
+        XCTAssertEqual(history.offset(at: 57.1, width: 59), 2)
+        XCTAssertEqual(history.offset(at: 57.9, width: 59), 1)
+        XCTAssertEqual(history.offset(at: 59, width: 59), 0)
+        XCTAssertNil(history.offset(at: 1, width: 0))
+        XCTAssertNil(history.offset(at: .nan, width: 59))
+    }
+
+    func testFirstSampleHasOnePointAtTheLiveEdge() {
+        XCTAssertTrue(tracePoints([], width: 120) { CGFloat($0) }.isEmpty)
+        let point = tracePoints([42], width: 120) { CGFloat($0) }
+        XCTAssertEqual(point, [CGPoint(x: 120, y: 42)])
+    }
+
     func testBoundedRightAlignedHistoryAndExactChartCeilings() {
         var history: [Double] = []
         history.pushToHistory(12)
@@ -118,11 +136,13 @@ final class SamplingTests: XCTestCase {
         """)
         let tops = await ProcessSampler().summarize(rows, count: 5)
         let result = try XCTUnwrap(tops)
-        XCTAssertEqual(result.cpu.map(\.value), [70, 60, 5])
+        XCTAssertEqual(result.cpu.map(\.cpu), [70, 60, 5])
         XCTAssertEqual(result.cpu.map(\.instances), [2, 1, 2])
         XCTAssertEqual(result.cpu.first?.bundlePath, "/A/Editor.app")
         XCTAssertEqual(result.memory.first?.bundlePath, "/B/Editor.app")
-        XCTAssertEqual(result.memory.first?.value, 1)
+        XCTAssertEqual(result.memory.first?.memoryGB, 1)
+        XCTAssertEqual(result.cpu.first?.memoryGB, 1.0 / 1024)
+        XCTAssertEqual(result.memory.first?.cpu, 60)
         XCTAssertEqual(Set(result.cpu.map(\.id)).count, 3)
     }
 

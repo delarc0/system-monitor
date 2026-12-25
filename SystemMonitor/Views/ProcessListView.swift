@@ -2,30 +2,53 @@ import SwiftUI
 import AppKit
 
 struct ProcessListView: View {
-    enum Tab: String, CaseIterable, Identifiable {
+    private enum Column: String {
         case cpu = "Top CPU"
         case memory = "Top Memory"
-        var id: String { rawValue }
     }
 
-    @Binding var tab: Tab
+    @State private var sortBy: Column = .cpu
     let topCPU: [ProcessEntry]
     let topMemory: [ProcessEntry]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { t in
-                    Text(t.rawValue).tag(t)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
+    @Environment(\.colorScheme) private var scheme
+    private var ink: PlotInk { PlotInk(scheme: scheme) }
 
-            let items = tab == .cpu ? topCPU : topMemory
+    private func sort(_ column: Column, width: CGFloat) -> some View {
+        let active = sortBy == column
+        return Button {
+            sortBy = column
+        } label: {
+            HStack(spacing: 3) {
+                if active {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                Text(column == .cpu ? "CPU" : "Memory")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(active ? ink.line : ink.secondary)
+            .frame(width: width, height: 22, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(column == .cpu ? "Sort by CPU · 100% is one logical core" : "Sort by memory")
+        .accessibilityLabel(column.rawValue)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 10) {
+                Text("Processes").fontWeight(.semibold)
+                Spacer()
+                sort(.cpu, width: 65)
+                sort(.memory, width: 74)
+            }
+            .padding(.bottom, 2)
+
+            let items = sortBy == .cpu ? topCPU : topMemory
             if items.isEmpty {
-                Text("No data").font(.caption).foregroundStyle(.tertiary)
+                Text("No data").font(.caption).foregroundStyle(ink.secondary)
             } else {
                 ForEach(items) { entry in
                     Button {
@@ -52,29 +75,38 @@ struct ProcessListView: View {
     private func row(for entry: ProcessEntry) -> some View {
         HStack(spacing: 10) {
             icon(for: entry)
-                .frame(width: 16, height: 16)
+                .frame(width: 18, height: 18)
 
             Text(entry.name)
-                .font(.caption)
+                .font(.system(size: 13))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .layoutPriority(-1)
 
             // A merged row hides how many processes it represents; say so.
             if entry.instances > 1 {
                 Text("×\(entry.instances)")
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.secondary)
             }
 
             Spacer(minLength: 8)
 
-            Text(formatted(entry.value, tab: tab))
-                .font(.system(.caption, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(.primary.opacity(0.8))
-                .fixedSize(horizontal: true, vertical: false)
+            Text(String(format: "%.1f%%", entry.cpu))
+                .frame(width: 65, alignment: .trailing)
+                .foregroundStyle(sortBy == .cpu ? Color.primary : ink.secondary)
+            Text(memoryText(entry.memoryGB))
+                .frame(width: 74, alignment: .trailing)
+                .foregroundStyle(sortBy == .memory ? Color.primary : ink.secondary)
         }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.name + (entry.instances > 1 ? ", \(entry.instances) processes" : ""))
+        .accessibilityValue(String(format: "CPU %.1f%%, memory %@", entry.cpu, memoryText(entry.memoryGB)))
+        .accessibilityHint("Opens Activity Monitor")
         .help(tooltip(for: entry))
     }
 
@@ -87,23 +119,22 @@ struct ProcessListView: View {
         } else {
             Image(systemName: entry.bundlePath == nil ? "gearshape" : "app")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(ink.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func memoryText(_ gb: Double) -> String {
+        if gb >= 1 { return String(format: "%.2f GB", gb) }
+        if gb > 0 && gb * 1024 < 1 { return "<1 MB" }
+        return String(format: "%.0f MB", gb * 1024)
     }
 
     private func tooltip(for entry: ProcessEntry) -> String {
         let path = entry.instances > 1
             ? "\(entry.instances) processes · \(entry.executablePath)"
             : entry.executablePath
-        return path + "\nClick to open Activity Monitor"
-    }
-
-    private func formatted(_ value: Double, tab: Tab) -> String {
-        switch tab {
-        case .cpu: return String(format: "%.1f%%", value)
-        case .memory: return String(format: "%.2f GB", value)
-        }
+        return path + "\n100% CPU equals one logical core. Click to open Activity Monitor"
     }
 }
 
@@ -115,7 +146,6 @@ private struct RowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.vertical, 2)
-            .padding(.horizontal, 4)
             .background(
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color.primary.opacity(hovering ? 0.07 : 0))

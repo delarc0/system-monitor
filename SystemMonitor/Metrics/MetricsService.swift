@@ -157,7 +157,9 @@ actor SystemSampler {
         let g = gpu.sample()
         history.cpu.pushToHistory(c.overall)
         if let m { history.memory.pushToHistory(m.percent) }
+        else { history.memory.removeAll(keepingCapacity: true) }
         if let utilization = g.utilization { history.gpu.pushToHistory(utilization) }
+        else { history.gpu.removeAll(keepingCapacity: true) }
         return Snapshot(cpu: c, memory: m, gpu: g, disk: disk, network: network, history: history)
     }
 }

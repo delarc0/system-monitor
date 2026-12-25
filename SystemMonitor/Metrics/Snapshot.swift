@@ -83,7 +83,8 @@ struct ClaudeUsage: Sendable {
 struct ProcessEntry: Sendable, Identifiable {
     let id: String
     var name: String               // resolved app name, not the executable
-    var value: Double              // cpu% for the CPU list, GB for the memory list
+    var cpu: Double                // 100% is one logical core
+    var memoryGB: Double
     var bundlePath: String?        // .app bundle, when the row is a real app
     var executablePath: String     // for the tooltip: what actually ran
     var instances: Int             // processes merged into this row
@@ -94,7 +95,7 @@ struct TopProcesses: Sendable {
     var memory: [ProcessEntry] = []
 }
 
-/// Rolling history behind the sparklines.
+/// Rolling history for the shared load chart.
 ///
 /// The series start empty and grow to `capacity` rather than being pre-filled
 /// with zeros: a zero is a real reading, and padding with them drew a fake flat
@@ -107,6 +108,14 @@ struct MetricHistory {
     var cpu: [Double] = []
     var gpu: [Double] = []
     var memory: [Double] = []
+
+    /// Count samples from the right, where every series has its newest point.
+    func offset(at x: CGFloat, width: CGFloat) -> Int? {
+        guard width > 0, x.isFinite, width.isFinite else { return nil }
+        let fraction = 1 - min(1, max(0, x / width))
+        let index = Int((fraction * CGFloat(Self.capacity - 1)).rounded())
+        return cpu.indices.contains(index) ? index : nil
+    }
 }
 
 extension Array where Element == Double {
