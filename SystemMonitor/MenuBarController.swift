@@ -34,8 +34,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         metrics.start()
 
         metrics.$snapshot
-            .combineLatest(metrics.$claude, metrics.$claudeInstalled, prefs.$menuBarDisplay)
-            .combineLatest(metrics.$codex)
+            .combineLatest(metrics.$claude, metrics.$codex, prefs.$menuBarDisplay)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLabel() }
             .store(in: &cancellables)
@@ -132,11 +131,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             let stale = Date().timeIntervalSince(usage.readAt) >= 3600
             append(label, usage.percent, stale ? .tertiaryLabelColor : loadNSColor(usage.percent))
         }
-        if let claude = metrics.claude {
-            appendUsage("Claude", claude)
-        } else if metrics.claudeInstalled {
-            attr.append(NSAttributedString(string: "Claude --", attributes: labelAttributes))
-        }
+        if let claude = metrics.claude { appendUsage("Claude", claude) }
         if let codex = metrics.codex { appendUsage("Codex", codex) }
         append("CPU", snap.cpu.overall, loadNSColor(snap.cpu.overall))
         if prefs.menuBarDisplay == .cpuGpu || prefs.menuBarDisplay == .all, let gpu = snap.gpu.utilization {
