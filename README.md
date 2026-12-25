@@ -46,4 +46,4 @@ The reading belongs to the most recent local session that reported a weekly limi
 
 The reading expires at the weekly reset or when you switch accounts. Without a reset time it expires after an hour. Both formats are undocumented. If no reading is available, the panel shows “No data” when Claude Code is installed and hides the section otherwise.
 
-[LAB37](https://github.com/LAB37-Media)
+[MIT license](LICENSE) · [LAB37](https://github.com/LAB37-Media)
