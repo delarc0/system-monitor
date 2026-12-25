@@ -32,8 +32,8 @@ struct GaugeRow: View {
             if let subline, !subline.isEmpty {
                 Text(subline)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 90)
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .padding(.leading, 100)
             }
         }
     }

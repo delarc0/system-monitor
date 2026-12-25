@@ -33,10 +33,10 @@ func niceByteCeiling(_ peak: Double) -> Double {
     let normalized = mantissa / magnitude
     let step: Double
     switch normalized {
-    case ..<1: step = 1
-    case ..<2: step = 2
-    case ..<5: step = 5
+    case ...1: step = 1
+    case ...2: step = 2
+    case ...5: step = 5
     default: step = 10
     }
-    return step * magnitude * unit
+    return max(peak, step * magnitude * unit)
 }

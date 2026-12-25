@@ -64,7 +64,7 @@ struct ProcessListView: View {
                 Text("×\(entry.instances)")
                     .font(.caption2)
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
@@ -72,7 +72,7 @@ struct ProcessListView: View {
             Text(formatted(entry.value, tab: tab))
                 .font(.system(.caption, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.8))
                 .fixedSize(horizontal: true, vertical: false)
         }
         .help(tooltip(for: entry))
@@ -80,13 +80,12 @@ struct ProcessListView: View {
 
     @ViewBuilder
     private func icon(for entry: ProcessEntry) -> some View {
-        if let bundlePath = entry.bundlePath {
+        if let bundlePath = entry.bundlePath, ProcessSampler.canReadMetadata(bundlePath) {
             Image(nsImage: AppIconCache.icon(for: bundlePath))
                 .resizable()
                 .interpolation(.high)
         } else {
-            // Not an app bundle: a daemon or a command-line binary.
-            Image(systemName: "gearshape")
+            Image(systemName: entry.bundlePath == nil ? "gearshape" : "app")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

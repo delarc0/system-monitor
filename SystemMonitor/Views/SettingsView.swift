@@ -1,8 +1,10 @@
 import SwiftUI
+import ServiceManagement
 
 struct SettingsView: View {
     @ObservedObject private var prefs = AppPreferences.shared
-    @State private var launchAtLogin = AppPreferences.shared.launchAtLogin
+    @State private var loginStatus = SMAppService.mainApp.status
+    @State private var loginError: String?
 
     private var version: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -17,17 +19,39 @@ struct SettingsView: View {
             }
 
             Toggle("Launch at login", isOn: Binding(
-                get: { launchAtLogin },
-                set: { newValue in
-                    prefs.launchAtLogin = newValue
-                    launchAtLogin = prefs.launchAtLogin
-                }
+                get: { loginStatus == .enabled },
+                set: setLaunchAtLogin
             ))
+            if loginStatus == .requiresApproval {
+                Button("Allow System Monitor in Login Items…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+            } else if let loginError {
+                Text(loginError).font(.caption).foregroundStyle(.secondary)
+            }
 
             LabeledContent("Version", value: version)
         }
         .formStyle(.grouped)
         .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear { loginStatus = SMAppService.mainApp.status }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginStatus = SMAppService.mainApp.status
+        }
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        loginError = nil
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            loginError = error.localizedDescription
+        }
+        loginStatus = SMAppService.mainApp.status
+        if enabled, loginStatus == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 }

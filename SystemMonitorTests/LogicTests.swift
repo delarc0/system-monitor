@@ -64,12 +64,12 @@ final class LogicTests: XCTestCase {
         let usage = try XCTUnwrap(ClaudeSampler.parse(output, now: now))
         XCTAssertEqual(usage.percent, 57, "all models, not the first percent it finds")
         XCTAssertEqual(usage.resets, "Nov 11 at 4pm")
-        XCTAssertEqual(try XCTUnwrap(usage.weekElapsed), 3.0 / 7, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(usage.weekElapsed(at: usage.readAt)), 3.0 / 7, accuracy: 0.001)
 
         XCTAssertNil(ClaudeSampler.parse("Total cost: $0.0000", now: now), "other output is no data, not 0%")
         let oddDate = ClaudeSampler.parse("Current week (all models): 10% used · resets soon", now: now)
         XCTAssertEqual(oddDate?.percent, 10)
-        XCTAssertNil(oddDate?.weekElapsed, "an unreadable reset only hides the pace")
+        XCTAssertNil(oddDate?.weekElapsed(at: now), "an unreadable reset only hides the pace")
     }
 
     func testSavedClaudeUsageParsesRealShapeAndNeverInventsZero() throws {
@@ -82,19 +82,19 @@ final class LogicTests: XCTestCase {
             """
         let zone = try XCTUnwrap(TimeZone(identifier: "Europe/Stockholm"))
         let now = Date(timeIntervalSince1970: 1_794_063_660)
-        let usage = try XCTUnwrap(ClaudeSampler.parseSaved(Data(config.utf8), zone: zone, now: now))
+        let usage = try XCTUnwrap(ClaudeSampler.parseSaved(Data(config.utf8))?.usage(zone: zone, now: now))
         XCTAssertEqual(usage.percent, 60)
         XCTAssertEqual(usage.resets, "Nov 11 at 4pm", "worded like /usage")
-        XCTAssertEqual(try XCTUnwrap(usage.weekElapsed), 3.0 / 7, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(usage.weekElapsed(at: usage.readAt)), 3.0 / 7, accuracy: 0.001)
         XCTAssertEqual(usage.readAt, Date(timeIntervalSince1970: 1_794_063_600))
 
         for missing in ["{}", "not json", #"{"cachedUsageUtilization": {"fetchedAtMs": 1, "utilization": {"seven_day": null}}}"#] {
-            XCTAssertNil(ClaudeSampler.parseSaved(Data(missing.utf8)), missing)
+            XCTAssertNil(ClaudeSampler.parseSaved(Data(missing.utf8))?.usage(), missing)
         }
 
         let otherAccount = config.replacingOccurrences(of: #""oauthAccount": {"accountUuid": "x"}"#, with: #""oauthAccount": {"accountUuid": "y"}"#)
-        XCTAssertNil(ClaudeSampler.parseSaved(Data(otherAccount.utf8), now: now), "someone else's usage after a login switch")
+        XCTAssertNil(ClaudeSampler.parseSaved(Data(otherAccount.utf8))?.usage(now: now), "someone else's usage after a login switch")
         let afterReset = now.addingTimeInterval(5 * 86_400)
-        XCTAssertNil(ClaudeSampler.parseSaved(Data(config.utf8), now: afterReset), "last week's number")
+        XCTAssertNil(ClaudeSampler.parseSaved(Data(config.utf8))?.usage(now: afterReset), "last week's number")
     }
 }

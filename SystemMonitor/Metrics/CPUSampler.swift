@@ -11,13 +11,15 @@ final class CPUSampler {
 
     /// Nil on the first read, which has no baseline, and on a failed read.
     func sample() -> CPUSample? {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
         var info = host_cpu_load_info()
         var count = mach_msg_type_number_t(
             MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride
         )
         let result = withUnsafeMutablePointer(to: &info) { pointer -> kern_return_t in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { typed in
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, typed, &count)
+                host_statistics(host, HOST_CPU_LOAD_INFO, typed, &count)
             }
         }
         guard result == KERN_SUCCESS else { return nil }

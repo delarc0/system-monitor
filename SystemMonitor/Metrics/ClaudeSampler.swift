@@ -1,26 +1,29 @@
 import Foundation
 
-/// The Claude Code weekly allowance, from two sources.
-///
-/// First, the reading Claude Code saves in its own config file, which a running session
-/// keeps fresh about every 5 minutes. It costs one file read and no credentials. Second,
-/// when that goes stale, `claude -p /usage`. That text costs no usage but is heavy (8 to
-/// 24 s and 500 MB here), so it stays rare and at background priority. Both are
-/// undocumented, so a miss on either says "no data": it must never read as 0%.
+/// Claude Code saves usage locally. Only ask the CLI when that reading goes stale.
+/// Neither format is documented. A miss means "no data", never 0%.
 enum ClaudeSampler {
-    /// A login item's PATH has none of these. The symlink is the stable name; its
-    /// target changes with every Claude Code update, so it must not be resolved and kept.
-    static let binaryPath: String? = [
-        NSHomeDirectory() + "/.local/bin/claude",
-        "/opt/homebrew/bin/claude",
-        "/usr/local/bin/claude"
-    ].first { FileManager.default.isExecutableFile(atPath: $0) }
+    /// A login item's PATH has none of these. Keep the symlink, since the target
+    /// changes on updates. Recheck on each config read in case the CLI moved.
+    static var binaryPath: String? {
+        let paths = [
+            NSHomeDirectory() + "/.local/bin/claude",
+            "/opt/homebrew/bin/claude",
+            "/usr/local/bin/claude"
+        ]
+        let extra = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+            .filter { $0.hasPrefix("/") }.map { "\($0)/claude" }
+        return (paths + extra).first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
 
-    static func fetch() async -> ClaudeUsage? {
-        guard let binaryPath else { return nil }
-        // Empty directory, so the run can't pick up a project's settings or context.
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("system-monitor-claude")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    static func fetch(_ binaryPath: String) async -> ClaudeUsage? {
+        // Never run in a project or reuse a previous run's settings.
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("sysmon-\(UUID())")
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch { return nil }
+        defer { try? files.removeItem(at: directory) }
 
         guard let data = await runProcess(
             binaryPath,
@@ -34,46 +37,40 @@ enum ClaudeSampler {
 
     /// Reads `Current week (all models): 57% used · resets Nov 11 at 4pm (Europe/Stockholm)`.
     static func parse(_ text: String, now: Date) -> ClaudeUsage? {
-        guard let line = text.split(separator: "\n").first(where: { $0.contains("Current week (all models)") }),
-              let match = line.firstMatch(of: /(\d+)% used/),
-              let percent = Double(match.1) else { return nil }
+        guard let line = text.split(whereSeparator: \.isNewline).first(where: { $0.contains("Current week (all models)") }),
+              let match = line.firstMatch(of: /Current week \(all models\):\s*([0-9]+(?:\.[0-9]+)?)% used/),
+              let percent = Double(match.1), (0...100).contains(percent) else { return nil }
 
         guard let resets = line.firstMatch(of: /resets (.+?)(?: \((.+)\))?$/) else {
-            return ClaudeUsage(percent: percent, resets: nil, weekElapsed: nil, readAt: now)
+            return ClaudeUsage(percent: percent, resets: nil, resetAt: nil, readAt: now)
         }
         let when = String(resets.1)
         let zone = resets.2.flatMap { TimeZone(identifier: String($0)) }
-        return ClaudeUsage(percent: percent, resets: when, weekElapsed: weekElapsed(resets: when, zone: zone, now: now), readAt: now)
+        let reset = resetDate(when, zone: zone ?? .current, now: now)
+        return ClaudeUsage(percent: percent, resets: when, resetAt: reset, readAt: now)
     }
 
-    /// How much of the 7-day window has passed. The text has no year, so it takes the
-    /// next occurrence of that date. Nil on anything unexpected, which only hides the pace.
-    private static func weekElapsed(resets: String, zone: TimeZone?, now: Date) -> Double? {
+    /// CLI dates omit the year, including a January reset shown in December.
+    private static func resetDate(_ text: String, zone: TimeZone, now: Date) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone ?? .current
-
+        formatter.timeZone = zone
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = formatter.timeZone
+        calendar.timeZone = zone
         let year = calendar.component(.year, from: now)
-
         for format in ["yyyy MMM d 'at' ha", "yyyy MMM d 'at' h:mma"] {
             formatter.dateFormat = format
-            guard var date = formatter.date(from: "\(year) \(resets)") else { continue }
-            if date < now, let next = formatter.date(from: "\(year + 1) \(resets)") { date = next }
-            return weekElapsed(until: date, now: now)
+            for y in year...(year + 1) {
+                if let date = formatter.date(from: "\(y) \(text)"),
+                   date > now, date.timeIntervalSince(now) <= ClaudeUsage.week { return date }
+            }
         }
         return nil
     }
 
-    private static func weekElapsed(until reset: Date, now: Date) -> Double? {
-        let elapsed = 1 - reset.timeIntervalSince(now) / (7 * 86_400)
-        return (0...1).contains(elapsed) ? elapsed : nil
-    }
-
     // MARK: - The saved reading
 
-    private struct Config: Decodable {
+    struct Config: Decodable {
         let cachedUsageUtilization: Saved?
         let oauthAccount: Account?
 
@@ -92,35 +89,47 @@ enum ClaudeSampler {
             let utilization: Double
             let resetsAt: String?
         }
+
+        var account: String? {
+            guard let id = oauthAccount?.accountUuid, !id.isEmpty else { return nil }
+            return id
+        }
+
+        func usage(zone: TimeZone = .current, now: Date = Date()) -> ClaudeUsage? {
+            guard let saved = cachedUsageUtilization, let account, saved.accountUuid == account,
+                  let week = saved.utilization.sevenDay, (0...100).contains(week.utilization) else { return nil }
+            let readAt = Date(timeIntervalSince1970: saved.fetchedAtMs / 1000)
+            guard readAt <= now, now.timeIntervalSince(readAt) < ClaudeUsage.week else { return nil }
+            let reset = week.resetsAt.flatMap { text in
+                (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+                    ?? (try? Date.ISO8601FormatStyle().parse(text))
+            }
+            if let reset {
+                guard reset > now, reset.timeIntervalSince(readAt) <= ClaudeUsage.week + 1 else { return nil }
+            } else if now.timeIntervalSince(readAt) >= ClaudeUsage.staleAfter {
+                // With no usable boundary we can't tell which week an old reading belongs to.
+                return nil
+            }
+            return ClaudeUsage(
+                percent: week.utilization,
+                resets: reset.map { resetText($0, zone: zone) },
+                resetAt: reset,
+                readAt: readAt
+            )
+        }
     }
 
-    static func readSaved() -> ClaudeUsage? {
+    static func readSaved() -> Config? {
         let directory = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory()
         let url = URL(fileURLWithPath: directory).appendingPathComponent(".claude.json")
-        return (try? Data(contentsOf: url)).flatMap { parseSaved($0) }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return parseSaved(data)
     }
 
-    static func parseSaved(_ data: Data, zone: TimeZone = .current, now: Date = Date()) -> ClaudeUsage? {
+    static func parseSaved(_ data: Data) -> Config? {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let config = try? decoder.decode(Config.self, from: data),
-              let saved = config.cachedUsageUtilization,
-              let week = saved.utilization.sevenDay,
-              saved.accountUuid == config.oauthAccount?.accountUuid else { return nil }
-
-        let readAt = Date(timeIntervalSince1970: saved.fetchedAtMs / 1000)
-        // Microseconds here, which ISO8601DateFormatter won't parse.
-        let reset = week.resetsAt
-            .map { $0.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression) }
-            .flatMap { ISO8601DateFormatter().date(from: $0) }
-        // After the reset this is last week's number, not this week's.
-        if let reset, reset <= now { return nil }
-        return ClaudeUsage(
-            percent: week.utilization,
-            resets: reset.map { resetText($0, zone: zone) },
-            weekElapsed: reset.flatMap { weekElapsed(until: $0, now: readAt) },
-            readAt: readAt
-        )
+        return try? decoder.decode(Config.self, from: data)
     }
 
     /// Worded like `/usage`, so the row doesn't change depending on the source.

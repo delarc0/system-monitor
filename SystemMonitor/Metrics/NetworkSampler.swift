@@ -1,14 +1,8 @@
 import Darwin
 import Foundation
 
-/// Network throughput sampler.
-///
-/// Counters come from `sysctl(NET_RT_IFLIST2)` → `if_data64`. The obvious
-/// `getifaddrs` route exposes `if_data`, whose `ifi_ibytes`/`ifi_obytes` are
-/// `u_int32_t` and therefore wrap every 4 GiB. Widening a wrapped counter to
-/// `UInt64` before subtracting turns one wrap into a ~1.8e19 byte delta, which
-/// pinned the chart's Y scale for the rest of the window and flattened every
-/// real reading to zero. `if_data64` doesn't wrap.
+/// NET_RT_IFLIST2 can truncate byte counters to 32 bits even though its fields
+/// are UInt64. The link MIB returns full totals in a single array of fixed records.
 final class NetworkSampler {
     private var downloadRate = RateCounter()
     private var uploadRate = RateCounter()
@@ -23,6 +17,9 @@ final class NetworkSampler {
         if let down, let up {
             downloadHistory.pushToHistory(down)
             uploadHistory.pushToHistory(up)
+        } else {
+            downloadHistory.removeAll(keepingCapacity: true)
+            uploadHistory.removeAll(keepingCapacity: true)
         }
         return NetworkSample(
             downloadBps: down ?? 0,
@@ -37,62 +34,34 @@ final class NetworkSampler {
     /// and low-latency WLAN), `anpi` (internal baseband link), plus the usual
     /// virtual and bridged families.
     private static let skippedPrefixes = [
-        "utun", "awdl", "llw", "anpi", "ap", "bridge", "gif", "stf", "feth", "vmenet"
+        "utun", "ipsec", "awdl", "llw", "anpi", "ap", "bridge", "gif", "stf", "feth", "vmenet"
     ]
 
-    private func readCounters() -> (in: [String: UInt64], out: [String: UInt64]) {
-        var bytesIn: [String: UInt64] = [:]
-        var bytesOut: [String: UInt64] = [:]
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+    func readCounters() -> (in: [String: UInt64], out: [String: UInt64]) {
+        var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, 0, IFDATA_GENERAL]
+        let stride = MemoryLayout<ifmibdata>.stride
+        var length = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &length, nil, 0) == 0, length > 0 else { return ([:], [:]) }
 
-        var len = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &len, nil, 0) == 0, len > 0 else { return (bytesIn, bytesOut) }
-
-        var buffer = [UInt8](repeating: 0, count: len)
-        let ok = buffer.withUnsafeMutableBytes { raw -> Bool in
-            sysctl(&mib, u_int(mib.count), raw.baseAddress, &len, nil, 0) == 0
+        // Leave room for an interface that comes up between the size and data reads.
+        var records = [ifmibdata](repeating: ifmibdata(), count: length / stride + 1)
+        let result = records.withUnsafeMutableBytes { raw in
+            length = raw.count
+            return sysctl(&mib, u_int(mib.count), raw.baseAddress, &length, nil, 0)
         }
-        guard ok else { return (bytesIn, bytesOut) }
+        guard result == 0 else { return ([:], [:]) }
 
-        let byteCount = min(len, buffer.count)
-        buffer.withUnsafeBytes { raw in
-            var offset = 0
-            // Messages are packed without padding, so loads must be unaligned.
-            while offset + MemoryLayout<if_msghdr>.size <= byteCount {
-                let header = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
-                let messageLength = Int(header.ifm_msglen)
-                guard messageLength > 0 else { break }
-                defer { offset += messageLength }
-
-                // The list also carries multicast-address messages; only
-                // RTM_IFINFO2 records are laid out as `if_msghdr2`.
-                guard header.ifm_type == RTM_IFINFO2,
-                      offset + MemoryLayout<if_msghdr2>.size <= byteCount else { continue }
-
-                let info = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                let flags = UInt32(bitPattern: info.ifm_flags)
-                guard (flags & UInt32(IFF_UP)) != 0,
-                      (flags & UInt32(IFF_LOOPBACK)) == 0 else { continue }
-
-                let nameOffset = offset + MemoryLayout<if_msghdr2>.size
-                guard let name = interfaceName(raw, at: nameOffset, limit: byteCount),
-                      !Self.skippedPrefixes.contains(where: { name.hasPrefix($0) }) else { continue }
-
-                bytesIn[name] = info.ifm_data.ifi_ibytes
-                bytesOut[name] = info.ifm_data.ifi_obytes
+        var incoming: [String: UInt64] = [:]
+        var outgoing: [String: UInt64] = [:]
+        for record in records.prefix(length / stride) {
+            guard record.ifmd_flags & UInt32(IFF_UP | IFF_LOOPBACK) == UInt32(IFF_UP) else { continue }
+            let name = withUnsafeBytes(of: record.ifmd_name) {
+                String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
             }
+            guard !name.isEmpty, !Self.skippedPrefixes.contains(where: name.hasPrefix) else { continue }
+            incoming[name] = record.ifmd_data.ifi_ibytes
+            outgoing[name] = record.ifmd_data.ifi_obytes
         }
-        return (bytesIn, bytesOut)
-    }
-
-    /// The `sockaddr_dl` immediately following the header carries the interface
-    /// name as `sdl_nlen` bytes at the head of `sdl_data`, not NUL-terminated.
-    private func interfaceName(_ raw: UnsafeRawBufferPointer, at offset: Int, limit: Int) -> String? {
-        guard offset + MemoryLayout<sockaddr_dl>.size <= limit else { return nil }
-        let sdl = raw.loadUnaligned(fromByteOffset: offset, as: sockaddr_dl.self)
-        let nameLength = Int(sdl.sdl_nlen)
-        guard nameLength > 0 else { return nil }
-        let bytes = withUnsafeBytes(of: sdl.sdl_data) { Array($0.prefix(nameLength)) }
-        return String(decoding: bytes, as: UTF8.self)
+        return (incoming, outgoing)
     }
 }

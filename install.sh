@@ -6,21 +6,18 @@
 #
 #   ./install.sh
 #
-# Builds Release if a Developer ID certificate is on this Mac, otherwise an
-# ad-hoc signed Debug build, which runs fine locally. The app needs no
-# permissions at all, so there is nothing for the user to grant afterwards.
+# Local installs use an optimized ad-hoc build. Distribution uses release.sh.
 
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-BOLD=$'\033[1m'; DIM=$'\033[2m'; GREEN=$'\033[32m'; RED=$'\033[31m'; RST=$'\033[0m'
+BOLD=$'\033[1m'; GREEN=$'\033[32m'; RED=$'\033[31m'; RST=$'\033[0m'
 step() { printf "%s==>%s %s\n" "$GREEN$BOLD" "$RST" "$1"; }
 die()  { printf "%sx  %s%s\n" "$RED" "$1" "$RST" >&2; exit 1; }
 
-TEAM_ID="4D2U237VRC"
 APP_NAME="System Monitor.app"
-LOG=/tmp/system-monitor-build.log
+DEST="/Applications/$APP_NAME"
 
 # --- Preflight ---------------------------------------------------------------
 
@@ -45,53 +42,56 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   fi
 fi
 
-# --- Pick a configuration ----------------------------------------------------
-# Prefer Release when the Developer ID cert is available, since that is the
-# configuration releases ship. Without it, Debug plus ad-hoc signing still
-# produces a working app on this machine.
-
-if security find-identity -v -p codesigning 2>/dev/null | grep "Developer ID Application: .*(${TEAM_ID})" >/dev/null; then
-  CONFIG="Release"
-  BUILD_ARGS=()
-  step "Developer ID found: building Release (signed, hardened runtime)"
-else
-  CONFIG="Debug"
-  BUILD_ARGS=(CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic)
-  step "No Developer ID on this Mac: building Debug with ad-hoc signing"
-fi
-# Either way this is a local build, not a notarized one. It runs here because a
-# locally built app carries no quarantine attribute, so Gatekeeper never
-# assesses it. Handing it to someone else is what needs scripts/release.sh.
-printf "%s   Local build. To give it to another Mac, use scripts/release.sh.%s\n" "$DIM" "$RST"
-
 # --- Build -------------------------------------------------------------------
 
 step "Generating Xcode project"
 xcodegen generate >/dev/null
 
 step "Building (first build fetches Sparkle via SPM, so give it a minute)"
-# The ${arr[@]+"${arr[@]}"} dance is not decoration: macOS ships bash 3.2, where
-# expanding an empty array under `set -u` is an error rather than nothing.
+# Release normally uses a team identity for cloud signing. Local ad-hoc
+# signing also needs library validation off so Sparkle can load.
+LOG="$(mktemp -t system-monitor-build)"
 xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
-  -configuration "$CONFIG" -derivedDataPath build \
-  ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} build >"$LOG" 2>&1 \
+  -configuration Release -derivedDataPath build CODE_SIGN_IDENTITY="-" \
+  CODE_SIGN_STYLE=Automatic ENABLE_HARDENED_RUNTIME=NO build >"$LOG" 2>&1 \
   || { tail -25 "$LOG"; die "Build failed. Full log: $LOG"; }
 
-APP="build/Build/Products/$CONFIG/$APP_NAME"
+APP="build/Build/Products/Release/$APP_NAME"
 [ -d "$APP" ] || die "Build reported success but $APP is missing."
 
-# --- Install -----------------------------------------------------------------
-
+# Stage on the destination volume so a failed copy leaves the installed app running.
 step "Installing to /Applications"
-pkill -f "$APP_NAME/Contents/MacOS" 2>/dev/null || true
-sleep 1
-rm -rf "/Applications/$APP_NAME"
-# ditto rather than cp -R: it preserves the code signature and extended
-# attributes, and a broken signature makes the app refuse to launch.
-ditto "$APP" "/Applications/$APP_NAME"
+if [ -e "$DEST" ] && [ "$(plutil -extract CFBundleIdentifier raw "$DEST/Contents/Info.plist")" != "se.lab37.systemmonitor.mac" ]; then
+  die "A different app already occupies $DEST."
+fi
+STAGE="$(mktemp -d "/Applications/.system-monitor.XXXXXX")"
+trap 'if [ ! -e "$STAGE/previous.app" ]; then rm -rf "$STAGE"; fi' EXIT
+ditto "$APP" "$STAGE/$APP_NAME"
+codesign --verify --deep --strict "$STAGE/$APP_NAME" || die "The staged signature did not verify."
+
+# Match only the installed executable. Keep test hosts and other copies running.
+PATTERN='^/Applications/System Monitor[.]app/Contents/MacOS/System Monitor( |$)'
+if pgrep -f "$PATTERN" >/dev/null; then
+  pkill -TERM -f "$PATTERN"
+  for _ in {1..50}; do
+    pgrep -f "$PATTERN" >/dev/null || break
+    sleep 0.1
+  done
+  if pgrep -f "$PATTERN" >/dev/null; then die "The installed app is still running."; fi
+fi
+if [ -e "$DEST" ]; then mv "$DEST" "$STAGE/previous.app"; fi
 
 step "Launching"
-open "/Applications/$APP_NAME"
+if mv "$STAGE/$APP_NAME" "$DEST" && open -n "$DEST" && sleep 1 && pgrep -f "$PATTERN" >/dev/null; then
+  rm -rf "$STAGE/previous.app"
+else
+  if [ -e "$DEST" ]; then mv "$DEST" "$STAGE/failed.app"; fi
+  if [ -e "$STAGE/previous.app" ]; then
+    mv "$STAGE/previous.app" "$DEST"
+    open "$DEST" || die "Restored the previous app, but it could not be opened."
+  fi
+  die "The new build failed to launch."
+fi
 
 printf "\n%sInstalled.%s System Monitor is in your menu bar (a coloured CPU %%).\n" "$GREEN$BOLD" "$RST"
 printf "  Click it for the panel. Gear icon opens Settings.\n"

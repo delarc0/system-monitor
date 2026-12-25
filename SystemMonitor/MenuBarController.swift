@@ -55,6 +55,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // On the popover, not NSApp: it takes its appearance from the status button.
         if ProcessInfo.processInfo.environment["SYSMON_LIGHT"] != nil {
             popover.appearance = NSAppearance(named: .aqua)
+            statusItem.button?.appearance = NSAppearance(named: .aqua)
         }
         togglePopover()
 
@@ -85,9 +86,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // lifetime, the hosting controller stays subscribed to `metrics` and
         // re-evaluates the whole panel on every tick for a view nobody is looking at.
         popover.contentViewController = NSHostingController(
-            rootView: PanelView()
-                .environmentObject(metrics)
-                .environmentObject(prefs)
+            rootView: PanelView().environmentObject(metrics)
         )
 
         metrics.setPanelVisible(true)
@@ -137,15 +136,15 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             // Dimmed once the reads are failing, so an old number can't pass as current.
             let isStale = Date().timeIntervalSince(claude.readAt) >= 3600
             append("Claude", claude.percent, isStale ? .tertiaryLabelColor : loadNSColor(claude.percent))
-        } else if ClaudeSampler.binaryPath != nil {
+        } else if metrics.claudeInstalled {
             attr.append(NSAttributedString(string: "Claude --", attributes: labelAttributes))
         }
         append("CPU", snap.cpu.overall, loadNSColor(snap.cpu.overall))
         if prefs.menuBarDisplay == .cpuGpu || prefs.menuBarDisplay == .all, let gpu = snap.gpu.utilization {
             append("GPU", gpu, loadNSColor(gpu))
         }
-        if prefs.menuBarDisplay == .cpuMem || prefs.menuBarDisplay == .all {
-            append("MEM", snap.memory.percent, loadNSColor(snap.memory.pressure.load))
+        if prefs.menuBarDisplay == .cpuMem || prefs.menuBarDisplay == .all, let memory = snap.memory {
+            append("MEM", memory.percent, loadNSColor(memory.pressure.load))
         }
         // The one warning: nothing else in the menu bar would ever show the disk.
         if snap.disk.isLow {
@@ -166,8 +165,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             parts.insert(String(format: "Claude %.0f%%", claude.percent) + (claude.resets.map { ", resets \($0)" } ?? ""), at: 0)
         }
         if let gpu = snap.gpu.utilization { parts.append(String(format: "GPU %.0f%%", gpu)) }
-        parts.append(String(format: "Memory %.0f%%", snap.memory.percent))
-        parts.append(String(format: "Disk %.0f%%", snap.disk.percent))
+        if let memory = snap.memory { parts.append(String(format: "Memory %.0f%%", memory.percent)) }
+        if snap.disk.totalGB > 0 { parts.append(String(format: "Disk %.0f%%", snap.disk.percent)) }
         return parts.joined(separator: " · ")
     }
 }

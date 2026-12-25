@@ -17,23 +17,18 @@ settings:
     MARKETING_VERSION: "0.5.1"
     CURRENT_PROJECT_VERSION: "6"
     DEVELOPMENT_TEAM: 4D2U237VRC
-    CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: "Bark Dev"
-    ENABLE_USER_SCRIPT_SANDBOXING: NO
-    # Xcode 15+'s split debug dylib gets a different Team ID than the main
-    # binary when signed with a self-signed cert. Disabled so Debug can launch.
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "-"
     ENABLE_DEBUG_DYLIB: NO
   configs:
     Debug:
-      # Hardened runtime + self-signed "Bark Dev" + third-party frameworks
-      # (Sparkle) = Team ID mismatch at load time. Off for Debug, on for Release.
+      # Ad-hoc development builds and Sparkle have different signing identities.
       ENABLE_HARDENED_RUNTIME: NO
     Release:
       ENABLE_HARDENED_RUNTIME: YES
       # Archived with a development identity, then release.sh's export re-signs it
       # as Developer ID through Apple's cloud signing, so no Mac needs that cert's
       # private key. Needs Xcode signed in to the team's account holder.
-      CODE_SIGN_STYLE: Automatic
       CODE_SIGN_IDENTITY: "Apple Development"
 
 targets:
@@ -64,7 +59,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: se.lab37.systemmonitor.mac
-        CODE_SIGN_ENTITLEMENTS: SystemMonitor/SystemMonitor.entitlements
         # Ships as "System Monitor.app" so Finder, the Dock and Spotlight all
         # agree with CFBundleDisplayName. The target and scheme stay
         # "SystemMonitor", so build commands are unchanged.

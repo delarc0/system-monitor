@@ -56,14 +56,26 @@ struct DiskSample {
     var writeBps: Double
 
     /// Under 10% free is when a Mac starts to struggle and renders start to fail.
-    var isLow: Bool { totalGB > 0 && percent >= 90 }
+    var isLow: Bool { totalGB > 0 && freeGB < totalGB * 0.1 }
 }
 
 struct ClaudeUsage: Sendable {
+    static let week: TimeInterval = 7 * 86_400
+    static let staleAfter: TimeInterval = 15 * 60
+
     var percent: Double            // weekly allowance used, 0..100
     var resets: String?            // as Claude Code words it, no year or zone
-    var weekElapsed: Double?       // 0..1, nil if the reset text can't be read
+    var resetAt: Date?
     var readAt: Date
+
+    func weekElapsed(at now: Date) -> Double? {
+        guard let resetAt else { return nil }
+        return min(1, max(0, 1 - resetAt.timeIntervalSince(now) / Self.week))
+    }
+
+    func isExpired(at now: Date) -> Bool {
+        now < readAt || now >= (resetAt ?? readAt.addingTimeInterval(Self.staleAfter))
+    }
 }
 
 struct ProcessEntry: Sendable, Identifiable {
@@ -104,7 +116,7 @@ extension Array where Element == Double {
 
 struct Snapshot {
     var cpu: CPUSample
-    var memory: MemorySample
+    var memory: MemorySample?
     var gpu: GPUSample
     var disk: DiskSample
     var network: NetworkSample

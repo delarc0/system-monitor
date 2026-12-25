@@ -13,13 +13,15 @@ The feed is GitHub Pages (`delarc0.github.io/system-monitor/appcast.xml`, set as
 
 The Sparkle key is this app's own, separate from Bark's: `--account system-monitor` in LAB37 Studio's login keychain, with a backup at `~/.config/system-monitor/sparkle-ed25519.key`. Lose it and installed copies can never update again. To use it on another Mac: `generate_keys --account system-monitor -f <that file>`.
 
-The first version with this key must be installed by hand, since nothing older can verify it. After that, every install updates itself.
+Versions from 0.5.0 check for updates automatically. The panel shows an available update and brings the Sparkle prompt forward when clicked.
 
 ## Cutting a release
 
 ```bash
-./scripts/release.sh 0.5.0             # build and stage, pushes nothing
-./scripts/release.sh 0.5.0 --publish   # the same, then ship it
+./scripts/release.sh 0.5.2             # test, build and stage, pushes nothing
+./scripts/release.sh 0.5.2 --publish   # the same, then ship it
 ```
 
-`--publish` commits to main, creates the GitHub Release, then publishes the appcast. The appcast goes last so the feed never names a zip that isn't uploaded.
+Use a higher version than the current one. The script runs the test suite before changing version numbers. Staging leaves the version and appcast changes uncommitted. Follow the staging output to undo those changes before publishing.
+
+`--publish` requires main to include the latest remote commit and the version to be unused. It pushes main, creates the GitHub Release from that commit, then publishes the appcast. If a publish stops partway through, check the release commit, tag, uploaded archive and feed before resuming the missing step. Reuse the exact signed archive for that version.

@@ -6,8 +6,8 @@
 #
 # Usage:
 #   ./scripts/release.sh --check              preflight only: is this Mac release-ready?
-#   ./scripts/release.sh 0.5.0                build and stage locally. Pushes nothing.
-#   ./scripts/release.sh 0.5.0 --publish      the same, then ship it.
+#   ./scripts/release.sh 0.5.2                test, build and stage locally. Pushes nothing.
+#   ./scripts/release.sh 0.5.2 --publish      the same, then ship it.
 #
 # First-time setup is in distribution/README.md.
 
@@ -19,7 +19,6 @@ TEAM_ID="4D2U237VRC"
 PROFILE="AC_NOTARY"
 REPO="delarc0/system-monitor"
 APP_NAME="System Monitor.app"
-LOG=/tmp/system-monitor-release.log
 
 bold() { printf '  \033[1m%s\033[0m\n' "$*"; }
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
@@ -51,13 +50,6 @@ preflight() {
     bold "git: clean tree at $(git rev-parse --short HEAD)"
   fi
 
-  if grep "REPLACE_WITH_SPARKLE_PUBLIC_KEY" project.yml >/dev/null 2>&1; then
-    echo "  sparkle: public key is still a placeholder, see distribution/README.md"
-    PREFLIGHT_OK=0
-  else
-    bold "sparkle: public key set"
-  fi
-
   if gh auth status >/dev/null 2>&1; then
     bold "gh: authenticated"
   else
@@ -68,7 +60,7 @@ preflight() {
   bold "preflight OK"
 }
 
-if [ "${1:-}" = "--check" ]; then
+if [ "$#" = 1 ] && [ "$1" = "--check" ]; then
   preflight
   exit 0
 fi
@@ -76,33 +68,45 @@ fi
 VERSION="${1:-}"
 PUBLISH=0
 [ "${2:-}" = "--publish" ] && PUBLISH=1
-[ -n "$VERSION" ] || fail "usage: ./scripts/release.sh <version> [--publish]   (or --check)"
-echo "$VERSION" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
+[ "$#" = "$((1 + PUBLISH))" ] || fail "usage: ./scripts/release.sh <version> [--publish]   (or --check)"
+[[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
   || fail "version must look like 1.2.3, got '$VERSION'"
-# From any other branch the release commit would miss main while the appcast still went out.
-if [ "$PUBLISH" = 1 ] && [ "$(git rev-parse --abbrev-ref HEAD)" != main ]; then
-  fail "--publish must run from main"
+
+OLD="$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2}' project.yml)"
+BUILD="$(awk -F'"' '/^[[:space:]]*CURRENT_PROJECT_VERSION:/ {print $2}' project.yml)"
+[ -n "$OLD" ] && [[ "$BUILD" =~ ^[0-9]+$ ]] || fail "could not read version and build from project.yml"
+[ "$VERSION" != "$OLD" ] && [ "$(printf '%s\n' "$OLD" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] \
+  || fail "version must be newer than $OLD"
+BUILD=$((BUILD + 1))
+if grep -Fq "<sparkle:version>$BUILD</sparkle:version>" distribution/appcast.xml ||
+   grep -Fq "<sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>" distribution/appcast.xml; then
+  fail "version $VERSION or build $BUILD is already in the appcast"
+fi
+
+if [ "$PUBLISH" = 1 ]; then
+  [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "--publish must run from main"
+  git fetch -q origin main
+  git merge-base --is-ancestor FETCH_HEAD HEAD || fail "main is behind origin/main"
+  TAG="$(git ls-remote --refs origin "refs/tags/v$VERSION")" || fail "cannot check remote tags"
+  [ -z "$TAG" ] || fail "v$VERSION already exists on origin"
+  if gh release view "v$VERSION" --repo "$REPO" >/dev/null 2>&1; then
+    fail "a GitHub release for v$VERSION already exists"
+  fi
 fi
 
 preflight
 
-OLD="$(grep -E '^\s*MARKETING_VERSION:' project.yml | sed -E 's/.*"(.*)".*/\1/')"
-[ -n "$OLD" ] || fail "could not read MARKETING_VERSION from project.yml"
-BUILD="$(grep -E '^\s*CURRENT_PROJECT_VERSION:' project.yml | sed -E 's/.*"(.*)".*/\1/')"
-[ -n "$BUILD" ] || fail "could not read CURRENT_PROJECT_VERSION from project.yml"
+step "Testing"
+LOG="$(mktemp -t system-monitor-release)"
+xcodegen generate >/dev/null
+xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
+  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic test >"$LOG" 2>&1 \
+  || { tail -25 "$LOG"; fail "tests failed. Full log: $LOG"; }
 
-step "Version $OLD -> $VERSION"
-if [ "$OLD" != "$VERSION" ]; then
-  # Sparkle compares the build number, so one that doesn't move is an update nobody gets.
-  sed -i '' "s/MARKETING_VERSION: \"$OLD\"/MARKETING_VERSION: \"$VERSION\"/" project.yml
-  sed -i '' "s/CURRENT_PROJECT_VERSION: \"$BUILD\"/CURRENT_PROJECT_VERSION: \"$((BUILD + 1))\"/" project.yml
-  BUILD=$((BUILD + 1))
-  grep "MARKETING_VERSION: \"$VERSION\"" project.yml >/dev/null || fail "version bump did not apply"
-  grep "CURRENT_PROJECT_VERSION: \"$BUILD\"" project.yml >/dev/null || fail "build bump did not apply"
-fi
-bold "version $VERSION, build $BUILD"
-
-step "Generating project"
+step "Version $OLD -> $VERSION (build $BUILD)"
+sed -i '' -E "s/(MARKETING_VERSION: ).*/\1\"$VERSION\"/; s/(CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml
+grep -Fq "MARKETING_VERSION: \"$VERSION\"" project.yml || fail "version bump did not apply"
+grep -Fq "CURRENT_PROJECT_VERSION: \"$BUILD\"" project.yml || fail "build bump did not apply"
 xcodegen generate >/dev/null
 
 step "Archiving"
@@ -157,8 +161,8 @@ bold "signature verifies, Gatekeeper accepts it as Notarized Developer ID"
 step "Sparkle-signing"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-SIGN_UPDATE="$(find build/SourcePackages/artifacts -type f -name sign_update 2>/dev/null | head -1)"
-[ -n "$SIGN_UPDATE" ] || fail "sign_update not found under build/SourcePackages"
+SIGN_UPDATE="build/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+[ -x "$SIGN_UPDATE" ] || fail "sign_update not found under build/SourcePackages"
 ED_LINE="$("$SIGN_UPDATE" --account system-monitor "$ZIP")"
 [ -n "$ED_LINE" ] || fail "sign_update returned nothing, is the private key in this Mac's keychain?"
 
@@ -207,15 +211,14 @@ trap 'printf "\033[1;31mPUBLISH INCOMPLETE:\033[0m the release commit exists. Ch
 git push origin HEAD:main
 
 step "Publishing: GitHub Release"
-gh release create "v${VERSION}" "$ZIP" --repo "$REPO" --title "System Monitor ${VERSION}" \
+gh release create "v${VERSION}" "$ZIP" --repo "$REPO" --target "$(git rev-parse HEAD)" --title "System Monitor ${VERSION}" \
   --notes "Signed and notarized. Unzip and move to Applications. Existing installs update from the panel."
 
 # The appcast goes last: a feed that names a zip not uploaded yet breaks every update check.
 step "Publishing: appcast to gh-pages"
-WT="build/ghpages-wt"
-rm -rf "$WT"
-git worktree prune
-if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+WT="$(mktemp -d "$PWD/build/ghpages-wt.XXXXXX")"
+PAGES="$(git ls-remote --heads origin gh-pages)" || fail "cannot check gh-pages"
+if [ -n "$PAGES" ]; then
   git fetch origin gh-pages
   git worktree add --detach "$WT" FETCH_HEAD
 else

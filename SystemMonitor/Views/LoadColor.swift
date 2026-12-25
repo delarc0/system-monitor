@@ -20,5 +20,9 @@ func loadColor(_ percent: Double) -> Color {
 /// flattened to the menu bar's template tint when embedded in an NSStatusItem,
 /// so the menu bar label uses this explicit NSColor to preserve hue.
 func loadNSColor(_ percent: Double) -> NSColor {
-    NSColor(hue: loadHue(percent), saturation: loadSaturation, brightness: loadBrightness, alpha: 1.0)
+    NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor(hue: loadHue(percent), saturation: loadSaturation,
+                       brightness: dark ? loadBrightness : 0.48, alpha: 1)
+    }
 }

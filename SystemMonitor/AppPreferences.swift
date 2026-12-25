@@ -1,5 +1,4 @@
 import Foundation
-import ServiceManagement
 
 enum MenuBarDisplay: String, CaseIterable, Identifiable {
     case cpu = "cpu"
@@ -34,22 +33,5 @@ final class AppPreferences: ObservableObject {
     private init() {
         let stored = UserDefaults.standard.string(forKey: Self.displayKey) ?? ""
         menuBarDisplay = MenuBarDisplay(rawValue: stored) ?? .cpuMem
-    }
-
-    /// Launch at Login, reflecting SMAppService state.
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            do {
-                if newValue {
-                    try SMAppService.mainApp.register()
-                } else {
-                    try SMAppService.mainApp.unregister()
-                }
-                objectWillChange.send()
-            } catch {
-                NSLog("SMAppService toggle failed: \(error)")
-            }
-        }
     }
 }

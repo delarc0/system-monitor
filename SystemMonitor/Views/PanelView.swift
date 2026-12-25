@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PanelView: View {
     @EnvironmentObject private var metrics: MetricsService
+    @ObservedObject private var updater = UpdaterController.shared
     @Environment(\.openSettings) private var openSettings
     @State private var processTab: ProcessListView.Tab = .cpu
 
@@ -43,18 +44,22 @@ struct PanelView: View {
                 GaugeRow(icon: "display", label: "GPU", value: gpu, history: s.history.gpu)
             }
 
-            GaugeRow(
-                icon: "memorychip",
-                label: "Memory",
-                value: s.memory.percent,
-                history: s.history.memory,
-                subline: memorySubline(s.memory),
-                colorValue: s.memory.pressure.load
-            )
+            if let memory = s.memory {
+                GaugeRow(
+                    icon: "memorychip",
+                    label: "Memory",
+                    value: memory.percent,
+                    history: s.history.memory,
+                    subline: memorySubline(memory),
+                    colorValue: memory.pressure.load
+                )
+            }
 
-            GaugeRow(icon: "internaldrive", label: "Disk", value: s.disk.percent, subline: diskSubline(s.disk), isAlerting: s.disk.isLow)
+            if s.disk.totalGB > 0 {
+                GaugeRow(icon: "internaldrive", label: "Disk", value: s.disk.percent, subline: diskSubline(s.disk), isAlerting: s.disk.isLow)
+            }
 
-            if ClaudeSampler.binaryPath != nil {
+            if metrics.claudeInstalled {
                 claudeRow
             }
         }
@@ -85,12 +90,13 @@ struct PanelView: View {
             }
             .buttonStyle(.borderless)
             .help("Settings")
+            .accessibilityLabel("Settings")
 
-            if UpdaterController.isConfigured {
-                Button("Check for Updates…") { UpdaterController.shared.checkForUpdates() }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+            Button(updater.updateAvailable ? "Update Available…" : "Check for Updates…") {
+                updater.checkForUpdates()
             }
+            .buttonStyle(.borderless)
+            .font(.caption)
 
             Spacer()
 
@@ -113,13 +119,13 @@ struct PanelView: View {
 
     private func claudeSubline(_ claude: ClaudeUsage) -> String {
         var parts = ["This week"]
-        if let elapsed = claude.weekElapsed {
+        if let elapsed = claude.weekElapsed(at: Date()) {
             parts[0] = String(format: "%.0f%% of week gone", elapsed * 100)
         }
         if let resets = claude.resets {
             parts.append("resets \(resets)")
         }
-        // Normal cadence is 30 minutes, so anything older means the reads are failing.
+        // A saved reading is still useful when offline. Make its age visible.
         let hours = Int(Date().timeIntervalSince(claude.readAt) / 3600)
         if hours >= 1 { parts.append("\(hours) h old") }
         return parts.joined(separator: "  ·  ")

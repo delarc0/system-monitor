@@ -1,0 +1,120 @@
+import Darwin
+import XCTest
+@testable import SystemMonitor
+
+final class SamplingTests: XCTestCase {
+    func testHostSendRightsStayBounded() throws {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        func references() -> UInt32 {
+            var count: mach_port_urefs_t = 0
+            XCTAssertEqual(mach_port_get_refs(mach_task_self_, host, mach_port_right_t(MACH_PORT_RIGHT_SEND), &count), KERN_SUCCESS)
+            return count
+        }
+
+        let cpu = CPUSampler(), memory = MemorySampler()
+        XCTAssertNil(cpu.sample())
+        let first = try XCTUnwrap(memory.sample())
+        XCTAssertEqual(first.totalGB * 1_073_741_824, Double(ProcessInfo.processInfo.physicalMemory))
+        let before = references()
+        for _ in 0..<100 {
+            _ = cpu.sample()
+            _ = memory.sample()
+        }
+        // Other threads in the host may also acquire a port while this test runs.
+        XCTAssertLessThanOrEqual(references(), before + 3)
+    }
+
+    func testDiskUsesFinderUnitsAndOnlyAlertsBelowTenPercentFree() throws {
+        let disk = DiskSampler().sample()
+        let root = try URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey])
+        XCTAssertEqual(disk.totalGB, Double(try XCTUnwrap(root.volumeTotalCapacity)) / 1e9)
+        var sample = DiskSample(totalGB: 100, freeGB: 10, percent: 90, readBps: 0, writeBps: 0)
+        XCTAssertFalse(sample.isLow)
+        sample.freeGB = 9.99
+        XCTAssertTrue(sample.isLow)
+    }
+
+    func testNetworkTotalsMatchNetstatAcrossFourGiB() async throws {
+        let network = NetworkSampler()
+        let before = network.readCounters()
+        let data = await runProcess("/usr/sbin/netstat", ["-ibn"], environment: ["LC_ALL": "C"], timeout: 5)
+        let after = network.readCounters()
+        let output = String(decoding: try XCTUnwrap(data), as: UTF8.self)
+        var checked = 0
+        for line in output.split(separator: "\n") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count == 11, fields[2].hasPrefix("<Link#"), fields[0].hasPrefix("en"),
+                  !fields[0].hasSuffix("*"), let bytes = UInt64(fields[6]), bytes > UInt32.max else { continue }
+            let name = String(fields[0])
+            let start = try XCTUnwrap(before.in[name])
+            let end = try XCTUnwrap(after.in[name])
+            guard end >= start else { continue } // link reset
+            XCTAssertLessThanOrEqual(start, bytes)
+            XCTAssertGreaterThanOrEqual(end, bytes)
+            checked += 1
+        }
+        if checked == 0 { throw XCTSkip("No active Ethernet/Wi-Fi port has received 4 GiB yet") }
+    }
+
+    func testSustainedTransferCrossingFourGiBAndCounterReset() {
+        var counter = RateCounter()
+        let now = Date()
+        for i in 0...8 {
+            let bytes = UInt64(i) * 2_097_152_000
+            let rate = counter.rate(["en0": bytes], now: now.addingTimeInterval(Double(i * 2)))
+            if i > 0 { XCTAssertEqual(rate, 1_048_576_000) }
+        }
+        XCTAssertEqual(counter.rate(["en0": 1], now: now.addingTimeInterval(18)), 0)
+        XCTAssertNil(counter.rate(["en0": 2], now: now.addingTimeInterval(-1)))
+    }
+
+    func testBoundedRightAlignedHistoryAndExactChartCeilings() {
+        var history: [Double] = []
+        history.pushToHistory(12)
+        history.pushToHistory(16)
+        let points = tracePoints(history, width: 59) { CGFloat($0) }
+        XCTAssertEqual(points.map(\.x), [58, 59])
+        XCTAssertEqual(points.map(\.y), [12, 16])
+        for x in 0...100 { history.pushToHistory(Double(x)) }
+        XCTAssertEqual(history.count, MetricHistory.capacity)
+        XCTAssertEqual(history.first, 41)
+        for peak: Double in [1024 * 100, 1_048_576, 2 * 1_048_576, 5 * 1_073_741_824] {
+            XCTAssertEqual(niceByteCeiling(peak), peak)
+        }
+    }
+
+    func testGroupingCombinesHelpersButKeepsDifferentAppsWithSameNameSeparate() async throws {
+        XCTAssertFalse(ProcessSampler.canReadMetadata("/Users/example/Documents/Editor.app"))
+        XCTAssertFalse(ProcessSampler.canReadMetadata("/Volumes/Work/Editor.app"))
+        XCTAssertTrue(ProcessSampler.canReadMetadata("/Applications/Editor.app"))
+        let rows = ProcessSampler.parseRows("""
+        50 512 /A/Editor.app/Contents/MacOS/Editor
+        20 512 /A/Editor.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper
+        60 1048576 /B/Editor.app/Contents/MacOS/Editor
+        2 50 /usr/libexec/mds
+        3 50 /usr/libexec/mdworker
+        nan 0 /bad
+        -1 0 /bad
+        """)
+        let tops = await ProcessSampler().summarize(rows, count: 5)
+        let result = try XCTUnwrap(tops)
+        XCTAssertEqual(result.cpu.map(\.value), [70, 60, 5])
+        XCTAssertEqual(result.cpu.map(\.instances), [2, 1, 2])
+        XCTAssertEqual(result.cpu.first?.bundlePath, "/A/Editor.app")
+        XCTAssertEqual(result.memory.first?.bundlePath, "/B/Editor.app")
+        XCTAssertEqual(result.memory.first?.value, 1)
+        XCTAssertEqual(Set(result.cpu.map(\.id)).count, 3)
+    }
+
+    func testProcessRunnerHandlesFullOutputFailuresAndTimeout() async throws {
+        let bytes = await runProcess("/bin/dd", ["if=/dev/zero", "bs=1048576", "count=1"], timeout: 5)
+        XCTAssertEqual(bytes?.count, 1_048_576)
+        let missing = await runProcess("/nonexistent-sysmon-test", [], timeout: 1)
+        let failed = await runProcess("/usr/bin/false", [], timeout: 1)
+        let timedOut = await runProcess("/bin/sleep", ["5"], timeout: 0.1)
+        XCTAssertNil(missing)
+        XCTAssertNil(failed)
+        XCTAssertNil(timedOut)
+    }
+}

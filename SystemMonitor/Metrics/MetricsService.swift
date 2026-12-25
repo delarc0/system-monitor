@@ -1,42 +1,28 @@
 import Foundation
 import SwiftUI
 
-/// Orchestrates sampling and publishes the results on the main actor.
-///
-/// Three independent loops, so the slow ones can never hold up the numbers in the
-/// menu bar: the main tick is microsecond reads only, `ps` runs only while the panel
-/// is open, and `claude` runs only when its saved reading has gone stale.
+/// The panel, system counters and Claude usage have independent schedules.
+/// Only publishing the results needs to run on the main actor.
 @MainActor
 final class MetricsService: ObservableObject {
     static let shared = MetricsService()
     static let interval: TimeInterval = 2
 
-    private static let claudeSavedCheckEvery: TimeInterval = 30
-    /// A running session rewrites the saved reading about every 5 minutes and sometimes
-    /// skips one, which must not set off a heavy run.
-    private static let claudeStaleAfter: TimeInterval = 15 * 60
-    private static let claudeRetryEvery: TimeInterval = 30 * 60
-    private static let claudeRetryEveryOnOpen: TimeInterval = 5 * 60
-
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var processes = TopProcesses()
     @Published private(set) var claude: ClaudeUsage?
+    @Published private(set) var claudeInstalled = false
 
-    private let cpu = CPUSampler()
-    private let memory = MemorySampler()
-    private let gpu = GPUSampler()
-    private let disk = DiskSampler()
-    private let network = NetworkSampler()
+    private let system = SystemSampler()
     private let process = ProcessSampler()
-
-    private var history = MetricHistory()
     private var loop: Task<Void, Never>?
     private var processLoop: Task<Void, Never>?
-    private var claudeFetch: Task<Void, Never>?
-    // First fetch 30 s after launch: login is already the busiest moment of the day.
-    private var claudeAttemptedAt = Date(timeIntervalSinceNow: 30 - claudeRetryEvery)
-    private var claudeSavedCheckedAt = Date.distantPast
     private var activity: NSObjectProtocol?
+
+    private var checkingConfig = false
+    private var lastCheck = Date.distantPast
+    private var allowance = ClaudeAllowance()
+    private var fetching = false
 
     func start() {
         guard loop == nil else { return }
@@ -49,9 +35,8 @@ final class MetricsService: ObservableObject {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if let snapshot = self.buildSnapshot() { self.snapshot = snapshot }
-                self.readSavedClaude()
-                self.refreshClaude(retryEvery: Self.claudeRetryEvery)
+                if let snapshot = await self.system.sample() { self.snapshot = snapshot }
+                self.refreshClaude()
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
@@ -64,60 +49,111 @@ final class MetricsService: ObservableObject {
         processLoop = nil
         guard visible else { return }
 
-        refreshClaude(retryEvery: Self.claudeRetryEveryOnOpen)
         processLoop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 let tops = await self.process.sampleTops()
-                // A `ps` that finished after the panel closed has nobody to report to.
                 guard !Task.isCancelled else { return }
                 if let tops { self.processes = tops }
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
+        refreshClaude(forceCheck: true)
     }
 
-    private func readSavedClaude() {
-        guard Date().timeIntervalSince(claudeSavedCheckedAt) >= Self.claudeSavedCheckEvery else { return }
-        claudeSavedCheckedAt = Date()
-        Task { [weak self] in
-            let saved = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value
-            guard let self, let saved, saved.readAt > (self.claude?.readAt ?? .distantPast) else { return }
-            self.claude = saved
+    private func refreshClaude(forceCheck: Bool = false) {
+        let now = Date()
+        if claude?.isExpired(at: now) == true {
+            claude = nil
+            lastCheck = .distantPast
+        }
+        guard !checkingConfig, forceCheck || !(0..<30).contains(now.timeIntervalSince(lastCheck)) else { return }
+        checkingConfig = true
+        lastCheck = now
+        Task {
+            // Always finish the cheap read before deciding to start the heavy CLI.
+            let (path, config) = await Task.detached(priority: .utility) {
+                (ClaudeSampler.binaryPath, ClaudeSampler.readSaved())
+            }.value
+            checkingConfig = false
+            claude = allowance.updated(current: claude, config: config, now: Date())
+            claudeInstalled = path != nil || claude != nil
+            guard let path else { return }
+            let start = Date()
+            guard !fetching, allowance.shouldFetch(usage: claude, panelOpen: processLoop != nil, now: start) else { return }
+            fetching = true
+            allowance.attemptedAt = start
+            let account = allowance.account
+            defer { fetching = false }
+            guard let usage = await ClaudeSampler.fetch(path) else { return }
+            // The account or the saved value can change during a slow command.
+            let latest = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value
+            claude = allowance.updated(current: claude, config: latest, now: Date())
+            if account == allowance.account, (claude?.readAt ?? .distantPast) < start {
+                claude = usage
+            }
         }
     }
+}
 
-    private func refreshClaude(retryEvery: TimeInterval) {
-        guard ClaudeSampler.binaryPath != nil,
-              claudeFetch == nil,
-              Date().timeIntervalSince(claude?.readAt ?? .distantPast) >= Self.claudeStaleAfter,
-              Date().timeIntervalSince(claudeAttemptedAt) >= retryEvery else { return }
-        claudeAttemptedAt = Date()
-        claudeFetch = Task { [weak self] in
-            // A failed run keeps the last reading, which the panel marks with its age.
-            if let usage = await ClaudeSampler.fetch() { self?.claude = usage }
-            self?.claudeFetch = nil
+/// Keep a successful reading through a failed refresh, but never across a reset or login change.
+struct ClaudeAllowance {
+    private(set) var account: String?
+    var attemptedAt: Date?
+    let startedAt: Date
+
+    init(startedAt: Date = Date()) { self.startedAt = startedAt }
+
+    mutating func updated(current: ClaudeUsage?, config: ClaudeSampler.Config?, now: Date) -> ClaudeUsage? {
+        let saved = config?.usage(now: now)
+        if account != config?.account {
+            account = config?.account
+            attemptedAt = nil
+            return saved
         }
+        guard let current, !current.isExpired(at: now) else { return saved }
+        if let saved, saved.readAt > current.readAt { return saved }
+        return current
     }
 
-    /// Nil on the first tick: CPU is a delta and has no baseline yet, and a
-    /// fake 0% would land in the history as if it were a real reading.
-    private func buildSnapshot() -> Snapshot? {
-        guard let c = cpu.sample() else { return nil }
+    func shouldFetch(usage: ClaudeUsage?, panelOpen: Bool, now: Date) -> Bool {
+        if let usage, now.timeIntervalSince(usage.readAt) < ClaudeUsage.staleAfter { return false }
+        // Leave the first 30 s at login alone, unless the user opened the panel.
+        guard let attemptedAt else { return panelOpen || !(0..<30).contains(now.timeIntervalSince(startedAt)) }
+        let retry: TimeInterval = panelOpen ? 5 * 60 : 30 * 60
+        return !(0..<retry).contains(now.timeIntervalSince(attemptedAt))
+    }
+}
+
+/// Keep filesystem and IOKit calls off the UI thread, including the once-a-minute
+/// lookup of space available for important usage.
+actor SystemSampler {
+    private let cpu = CPUSampler()
+    private let memory = MemorySampler()
+    private let gpu = GPUSampler()
+    private let disk = DiskSampler()
+    private let network = NetworkSampler()
+    private var history = MetricHistory()
+    private var lastTick: Date?
+
+    func sample() -> Snapshot? {
+        let now = Date()
+        let c = cpu.sample()
+        let disk = disk.sample()
+        let network = network.sample()
+        defer { lastTick = now }
+        // Prime all delta counters together. After sleep, start new traces
+        // instead of joining measurements across the gap.
+        guard let lastTick, (0...RateCounter.maxGap).contains(now.timeIntervalSince(lastTick)) else {
+            history = MetricHistory()
+            return nil
+        }
+        guard let c else { return nil }
         let m = memory.sample()
         let g = gpu.sample()
-
         history.cpu.pushToHistory(c.overall)
-        history.memory.pushToHistory(m.percent)
+        if let m { history.memory.pushToHistory(m.percent) }
         if let utilization = g.utilization { history.gpu.pushToHistory(utilization) }
-
-        return Snapshot(
-            cpu: c,
-            memory: m,
-            gpu: g,
-            disk: disk.sample(),
-            network: network.sample(),
-            history: history
-        )
+        return Snapshot(cpu: c, memory: m, gpu: g, disk: disk, network: network, history: history)
     }
 }

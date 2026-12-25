@@ -14,12 +14,12 @@ func runProcess(
     timeout: TimeInterval
 ) async -> Data? {
     let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("sysmon-\(UUID().uuidString)")
-    guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
-          let output = try? FileHandle(forWritingTo: outputURL) else { return nil }
-    defer {
-        try? output.close()
-        try? FileManager.default.removeItem(at: outputURL)
-    }
+    guard !Task.isCancelled,
+          FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    else { return nil }
+    defer { try? FileManager.default.removeItem(at: outputURL) }
+    guard let output = try? FileHandle(forWritingTo: outputURL) else { return nil }
+    defer { try? output.close() }
 
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
@@ -42,10 +42,8 @@ func runProcess(
             continuation.resume(returning: nil)
             return
         }
-        // Process is thread-safe for these two reads; the checker can't know that.
-        nonisolated(unsafe) let running = task
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            if running.isRunning { kill(running.processIdentifier, SIGKILL) }
+            if task.isRunning { kill(task.processIdentifier, SIGKILL) }
         }
     }
 }

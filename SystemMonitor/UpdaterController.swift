@@ -1,26 +1,31 @@
 import Foundation
 import Sparkle
 
-/// Wraps Sparkle's updater.
+/// A menu bar app has no Dock icon. A scheduled alert behind other windows
+/// needs a way back into focus from the panel.
 @MainActor
-final class UpdaterController {
+final class UpdaterController: NSObject, ObservableObject, @MainActor SPUStandardUserDriverDelegate {
     static let shared = UpdaterController()
+    @Published private(set) var updateAvailable = false
+    private lazy var controller = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self
+    )
 
-    /// False until the first real release sets the EdDSA key. Starting Sparkle with
-    /// the placeholder is a configuration error it reports to the user on launch.
-    static var isConfigured: Bool {
-        guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String else { return false }
-        return !key.isEmpty && !key.hasPrefix("REPLACE_")
+    private override init() {
+        super.init()
+        _ = controller
     }
 
-    private let controller: SPUStandardUpdaterController
+    var supportsGentleScheduledUpdateReminders: Bool { true }
 
-    private init() {
-        controller = SPUStandardUpdaterController(
-            startingUpdater: Self.isConfigured,
-            updaterDelegate: nil,
-            userDriverDelegate: nil
-        )
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        updateAvailable = !state.userInitiated
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        updateAvailable = false
     }
 
     func checkForUpdates() {

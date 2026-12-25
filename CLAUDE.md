@@ -37,15 +37,17 @@ the test log is the host being a menu bar app, not a failure.
 ./install.sh          # builds, installs to /Applications, launches
 ```
 
-Manual:
+For a separate Debug copy, keep the test host and the running app outside
+Documents. A host in that folder can stall at launch on a file access prompt.
 
 ```bash
 brew install xcodegen
 xcodegen generate
+qa="$(mktemp -d "$HOME/Applications/SystemMonitorQA.XXXXXX")"
 xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
-  -configuration Debug -derivedDataPath build \
-  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic build
-open "build/Build/Products/Debug/System Monitor.app"
+  -configuration Debug -derivedDataPath "$qa/DerivedData" build
+ditto "$qa/DerivedData/Build/Products/Debug/System Monitor.app" "$qa/System Monitor.app"
+open -n "$qa/System Monitor.app"
 ```
 
 The target and scheme are `SystemMonitor`; the built bundle is
@@ -56,8 +58,8 @@ intro.
 
 ## Architecture
 
-`MetricsService` (main actor) runs three loops: the main tick builds a `Snapshot`
-from microsecond reads, `ps` runs only while the panel is open, and `claude` runs
+`MetricsService` (main actor) runs three loops: `SystemSampler` builds a `Snapshot`
+off the main actor, `ps` runs only while the panel is open, and `claude` runs
 rarely in the background. Slow work can never hold up the menu bar. Views are pure
 functions of what it publishes.
 
@@ -83,7 +85,7 @@ The panel is a menu bar popover, which cannot be opened from a script. There is
 a DEBUG-only hook for exactly this:
 
 ```bash
-open -n --env SYSMON_OPEN_PANEL=120 "build/Build/Products/Debug/System Monitor.app"
+open -n --env SYSMON_OPEN_PANEL=120 "$qa/System Monitor.app"
 # value is a delay in seconds, so graphs can fill before you screenshot
 ```
 
@@ -101,10 +103,9 @@ codebase were caught only by looking at the live app.
 
 These were all real bugs. Do not reintroduce them.
 
-- **Network counters must be 64-bit.** `getifaddrs` exposes `if_data`, whose
-  `ifi_ibytes`/`ifi_obytes` are `u_int32_t` and wrap every 4 GiB. Widening a
-  wrapped counter to `UInt64` before subtracting produces a ~1.8e19 delta that
-  pins the chart scale. Use `sysctl(NET_RT_IFLIST2)` and `if_data64`.
+- **Use the link MIB for 64-bit counters.** On macOS 27, `NET_RT_IFLIST2` returned
+  truncated byte totals even in its 64-bit fields, dropping real traffic every 4 GiB.
+  `IFMIB_IFALLDATA` matches `netstat -ibn` without special permissions.
 - **Rates are per key, never from a sum.** Interfaces and disks come and go, and
   one returning with its old byte count read as a huge burst when summed.
   `RateCounter` baselines new keys and discards gaps over 15 seconds (sleep).

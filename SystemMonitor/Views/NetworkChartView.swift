@@ -4,6 +4,7 @@ import SwiftUI
 /// the two halves stay comparable. Drawn like the sparklines, with no chart framework.
 struct NetworkChartView: View {
     let sample: NetworkSample
+    @Environment(\.colorScheme) private var colorScheme
 
     private var scale: Double {
         niceByteCeiling(max(sample.downloadHistory.max() ?? 0, sample.uploadHistory.max() ?? 0))
@@ -40,9 +41,11 @@ struct NetworkChartView: View {
 
             HStack(spacing: 14) {
                 Label(formatByteRate(sample.downloadBps), systemImage: "arrow.down")
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(colorScheme == .dark ? Color.blue : Color(red: 0, green: 0.32, blue: 0.68))
+                    .accessibilityLabel("Download \(formatByteRate(sample.downloadBps))")
                 Label(formatByteRate(sample.uploadBps), systemImage: "arrow.up")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.55, green: 0.28, blue: 0))
+                    .accessibilityLabel("Upload \(formatByteRate(sample.uploadBps))")
                 Spacer()
             }
             .font(.system(.caption, design: .monospaced))

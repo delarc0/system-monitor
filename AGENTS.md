@@ -36,8 +36,7 @@ distributing the app to other machines.
    ./install.sh
    ```
    The first build fetches Sparkle via SPM and takes a minute or two. On failure
-   the full log is at `/tmp/system-monitor-build.log`; the script prints the last
-   25 lines for you.
+   the script prints the last 25 lines and the path to the build log.
 
 2. **Confirm it is running.**
    ```bash
@@ -48,24 +47,18 @@ distributing the app to other machines.
 
 3. **Tell the human what they got.** Click the menu bar reading for the panel.
    The gear in the panel opens Settings. The Claude row needs no setup: it fills
-   in within a minute if Claude Code is installed and logged in, and is hidden if
-   it isn't installed. If they want it to survive a reboot they must turn
+   from Claude Code's saved usage or its CLI and stays hidden if neither
+   is available. If they want it to survive a reboot they must turn
    on **Launch at login** in Settings, which you cannot do for them because it
    is a `SMAppService` registration owned by the app.
 
 ## Which build you get
 
-install.sh picks automatically:
-
-- **Developer ID certificate present** (team `4D2U237VRC`): builds Release,
-  signed with the hardened runtime.
-- **No certificate**: builds Debug with ad-hoc signing.
-
-Either way the installed app lives at `/Applications/System Monitor.app`, and
-either way it is a **local build, not a notarized one**. It runs here because an
-app you built yourself carries no quarantine attribute, so Gatekeeper never
-assesses it. `spctl` will still say `rejected`; that is expected and does not
-stop it launching.
+The installer builds an optimized Release with ad-hoc signing and hardened
+runtime disabled for local use. It verifies the copy before replacing
+`/Applications/System Monitor.app` and restores the previous app if launch fails.
+The locally built app has no notarization ticket. A rejection from `spctl`
+is expected for this build.
 
 Producing something you can hand to another Mac is a different job:
 `./scripts/release.sh <version>` archives, notarizes with Apple, staples the
@@ -83,7 +76,7 @@ ticket and stages a zip.
 ## Uninstalling
 
 ```bash
-pkill -f "System Monitor.app/Contents/MacOS"
+pkill -TERM -f '^/Applications/System Monitor[.]app/Contents/MacOS/System Monitor( |$)'
 rm -rf "/Applications/System Monitor.app"
 defaults delete se.lab37.systemmonitor.mac 2>/dev/null || true
 ```
@@ -95,7 +88,7 @@ The `defaults delete` clears the saved menu bar mode. Skip it if the human is re
 **Build fails with a signing error.** Pass ad-hoc signing explicitly:
 ```bash
 xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
-  -configuration Debug -derivedDataPath build \
+  -configuration Release -derivedDataPath build ENABLE_HARDENED_RUNTIME=NO \
   CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic build
 ```
 

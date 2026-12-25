@@ -8,7 +8,7 @@ import Foundation
 struct RateCounter {
     /// Longer than any tick, so a bigger gap means the Mac slept and the delta
     /// spans an unknown stretch of time.
-    private static let maxGap: TimeInterval = 15
+    static let maxGap: TimeInterval = 15
 
     private var previous: [String: UInt64] = [:]
     private var previousTime: Date?
@@ -23,11 +23,11 @@ struct RateCounter {
         let elapsed = now.timeIntervalSince(last)
         guard elapsed > 0, elapsed <= Self.maxGap else { return nil }
 
-        var bytes: UInt64 = 0
+        var bytes = 0.0
         for (key, value) in counters {
             // A counter that went backwards was restarted, so this tick says nothing.
-            if let old = previous[key], value > old { bytes &+= value - old }
+            if let old = previous[key], value > old { bytes += Double(value - old) }
         }
-        return Double(bytes) / elapsed
+        return bytes / elapsed
     }
 }
