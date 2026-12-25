@@ -47,6 +47,8 @@ enum ClaudeSampler {
         let when = String(resets.1)
         let zone = resets.2.flatMap { TimeZone(identifier: String($0)) }
         let reset = resetDate(when, zone: zone ?? .current, now: now)
+        // A slow command can return the previous week just after the boundary.
+        if let reset, reset <= now { return nil }
         return ClaudeUsage(percent: percent, resets: when, resetAt: reset, readAt: now)
     }
 
@@ -60,9 +62,9 @@ enum ClaudeSampler {
         let year = calendar.component(.year, from: now)
         for format in ["yyyy MMM d 'at' ha", "yyyy MMM d 'at' h:mma"] {
             formatter.dateFormat = format
-            for y in year...(year + 1) {
+            for y in (year - 1)...(year + 1) {
                 if let date = formatter.date(from: "\(y) \(text)"),
-                   date > now, date.timeIntervalSince(now) <= ClaudeUsage.week { return date }
+                   abs(date.timeIntervalSince(now)) <= ClaudeUsage.week { return date }
             }
         }
         return nil
