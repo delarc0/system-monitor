@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Monitor for macOS</title>
+  <meta name="description" content="See which apps are using your Mac’s CPU and memory. Check Claude Code and Codex weekly limits from the same menu bar panel. Free and open source.">
+  <meta property="og:title" content="System Monitor for macOS">
+  <meta property="og:description" content="See your busiest apps and your weekly Claude Code and Codex usage in the menu bar. Watch the 12-second demo.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://delarc0.github.io/system-monitor/">
+  <meta property="og:image" content="https://delarc0.github.io/system-monitor/poster.jpg">
+  <meta property="og:image:alt" content="System Monitor showing separate graphs for CPU, GPU and memory and weekly usage for Claude Code and Codex.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.png">
+  <style>
+    :root { color-scheme: light dark; --paper: #f7f6f2; --ink: #18212b; --muted: #525a63; --faint: #d6d6d0; }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #151617; --ink: #f5f4ed; --muted: #b8b9b9; --faint: #454646; }
+    }
+    body { font: 16px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--ink); background: var(--paper); margin: 0; }
+    main { max-width: 1000px; margin: auto; padding: 28px clamp(16px, 4%, 44px) 36px; }
+    header, footer, h1, .command { display: flex; align-items: center; gap: 12px; }
+    header, footer { justify-content: space-between; flex-wrap: wrap; }
+    h1 { font-size: 23px; line-height: 1.1; letter-spacing: -.035em; margin: 0; gap: 8px; }
+    h1 img { margin-left: -4px; }
+    a { color: inherit; text-underline-offset: .22em; }
+    header a { font-size: 15px; font-weight: 500; }
+    video { display: block; width: 100%; height: auto; aspect-ratio: 8/5; margin: 20px 0 24px; background: #162d45; border-radius: 15px; }
+    .download { background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 600; padding: 12px 21px; border-radius: 24px; }
+    .command { border: 1px solid var(--faint); border-radius: 10px; padding: 0 0 0 14px; justify-content: space-between; min-height: 45px; }
+    code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    button { font: inherit; font-size: 14px; font-weight: 600; color: var(--ink); background: transparent; padding: 10px 14px; border: 0; cursor: pointer; min-width: 5.3em; }
+    button:hover, a:hover { opacity: .8; }
+    p { margin: 18px 0 0; color: var(--muted); font-size: 15px; }
+    @media (max-width: 790px) {
+      footer { flex-direction: column; align-items: stretch; }
+      .download { text-align: center; }
+      code { font-size: 13px; }
+    }
+    @media (max-width: 480px) {
+      main { padding-top: 16px; }
+      h1 { font-size: 19px; gap: 6px; }
+      h1 img { width: 36px; height: 36px; }
+      header a { font-size: 14px; }
+      video { margin: 15px 0 20px; border-radius: 10px; }
+      .command { padding: 8px 0 8px 12px; }
+      p { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><img src="icon.png" alt="" width="44" height="44">System Monitor</h1>
+      <a href="https://github.com/delarc0/system-monitor">GitHub</a>
+    </header>
+    <video src="demo.mp4" poster="poster.jpg" width="1920" height="1200" aria-label="System Monitor in 12 seconds" aria-describedby="description" preload="metadata" playsinline muted controls>
+      <a href="demo.mp4">Watch the 12-second demo</a>
+    </video>
+    <footer>
+      <a class="download" href="https://github.com/delarc0/system-monitor/releases/latest">Download for Mac</a>
+      <div class="command">
+        <code>brew install --cask delarc0/tap/system-monitor</code>
+        <button type="button" aria-live="polite" aria-label="Copy Homebrew command" hidden>Copy</button>
+      </div>
+    </footer>
+    <p>Free and open source for macOS 14 or later. Works on Apple silicon and Intel Macs.</p>
+    <p id="description" hidden>In the demo, Blender uses the most CPU. Clicking Memory moves Python to the top at 6.66 GB. Clicking the weekly meters shows Claude Code at 59% and Codex at 87%, with separate reset times. Each tick marks how much of that week has passed.</p>
+  </main>
+  <script>
+    const button = document.querySelector("button");
+    const command = document.querySelector("code");
+    if (navigator.clipboard) {
+      button.hidden = false;
+      let reset;
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(command.textContent);
+          button.textContent = "Copied";
+        } catch {
+          getSelection().selectAllChildren(command);
+          button.textContent = "Selected";
+        }
+        clearTimeout(reset);
+        reset = setTimeout(() => { button.textContent = "Copy"; }, 2000);
+      });
+    }
+  </script>
+</body>
+</html>
