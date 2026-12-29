@@ -25,3 +25,7 @@ Versions from 0.5.0 check for updates automatically. The panel shows an availabl
 Use a higher version than the current one. The script runs the test suite before changing version numbers. Staging leaves the version and appcast changes uncommitted. Follow the staging output to undo those changes before publishing.
 
 `--publish` requires main to include the latest remote commit and the version to be unused. It pushes main, creates the GitHub Release from that commit, then publishes the appcast. If a publish stops partway through, check the release commit, tag, uploaded archive and feed before resuming the missing step. Reuse the exact signed archive for that version.
+
+## Homebrew
+
+After publishing, download the release ZIP and compare its SHA-256 with the signed archive you shipped. Update `version` and `sha256` in the [Homebrew cask](https://github.com/delarc0/homebrew-tap/blob/main/Casks/system-monitor.rb). Run `brew style` and `brew audit --online --cask` on the updated cask before pushing the tap. Check `brew livecheck --cask delarc0/tap/system-monitor` against the published version. The app still handles its own updates through Sparkle.

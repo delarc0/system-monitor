@@ -2,7 +2,7 @@
 
 Track CPU, GPU and memory in your Mac’s menu bar. Click to see which apps are busiest, how much disk space is left and what’s moving over the network. Weekly Claude Code and Codex limits appear automatically when available.
 
-[**Download for Mac**](https://github.com/delarc0/system-monitor/releases/latest) · macOS 14 or later · Apple Silicon and Intel · [Build from source](#build-from-source)
+[**Download for Mac**](https://github.com/delarc0/system-monitor/releases/latest) · [Install with Homebrew](#install) · [Watch the 12-second demo](https://delarc0.github.io/system-monitor/) · [Build from source](#build-from-source)
 
 <picture>
   <source media="(max-width: 680px)" srcset="docs/system-monitor-mobile.png">
@@ -22,9 +22,15 @@ In the screenshot, Blender is using 685% CPU while the Mac is at 57%. In the pro
 
 ## Install
 
-Download the ZIP from [Releases](https://github.com/delarc0/system-monitor/releases/latest), unzip it and drag System Monitor into Applications. Launch it from there. The readings appear in the menu bar, with no Dock icon.
+System Monitor runs on Apple silicon and Intel Macs with macOS 14 or later. Install the signed, notarized app with [Homebrew](https://github.com/delarc0/homebrew-tap) using one command.
 
-Choose which readings to show and whether to launch at login in **Settings**. GPU usage is unavailable on Intel Macs with a discrete GPU.
+```sh
+brew install --cask delarc0/tap/system-monitor
+```
+
+Or download the ZIP from [Releases](https://github.com/delarc0/system-monitor/releases/latest), unzip it and drag System Monitor into Applications.
+
+Open System Monitor from Applications. The readings appear in the menu bar, with no Dock icon. Choose which readings to show and whether to launch at login in **Settings**. GPU usage is unavailable on Intel Macs with a discrete GPU.
 
 ## Build from source
 
