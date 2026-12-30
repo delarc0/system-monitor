@@ -3,6 +3,13 @@ import XCTest
 @testable import SystemMonitor
 
 final class SamplingTests: XCTestCase {
+    func testCombinedCPUTicksHandleWrapAndUnchangedReadings() {
+        let start = host_cpu_load_info(cpu_ticks: (.max - 1, 25, .max - 4, 3))
+        let end = host_cpu_load_info(cpu_ticks: (0, 27, 0, 4))
+        XCTAssertEqual(CPUSampler.usage(from: start, to: end), 50)
+        XCTAssertNil(CPUSampler.usage(from: end, to: end))
+    }
+
     func testHostSendRightsStayBounded() throws {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
@@ -151,16 +158,64 @@ final class SamplingTests: XCTestCase {
             .init(executablePath: "/usr/libexec/mds", cpu: 2, rssKB: 50),
             .init(executablePath: "/usr/libexec/mdworker", cpu: 3, rssKB: 50)
         ]
-        let tops = await ProcessSampler().summarize(rows, count: 5)
+        let tops = await ProcessSampler().summarize(rows, count: 5, logicalCPUs: 4, overall: 40)
         let result = try XCTUnwrap(tops)
-        XCTAssertEqual(result.cpu.map(\.cpu), [70, 60, 5])
+        XCTAssertEqual(result.cpu.map(\.cpuTenths), [175, 150, 13])
         XCTAssertEqual(result.cpu.map(\.instances), [2, 1, 2])
         XCTAssertEqual(result.cpu.first?.bundlePath, "/A/Editor.app")
         XCTAssertEqual(result.memory.first?.bundlePath, "/B/Editor.app")
         XCTAssertEqual(result.memory.first?.memoryGB, 1)
         XCTAssertEqual(result.cpu.first?.memoryGB, 1.0 / 1024)
-        XCTAssertEqual(result.memory.first?.cpu, 60)
+        XCTAssertEqual(result.memory.first?.cpuTenths, 150)
         XCTAssertEqual(Set(result.cpu.map(\.id)).count, 3)
+    }
+
+    func testCPUUsesWholeMacAndOtherIncludesUnlistedAppsAndSystemWork() async throws {
+        let rows: [ProcessSampler.ProcessRow] = [
+            .init(executablePath: "/bin/Blender", cpu: 685.2, rssKB: 500),
+            .init(executablePath: "/bin/ANECompilerService", cpu: 97.6, rssKB: 30),
+            .init(executablePath: "/bin/Python", cpu: 88.1, rssKB: 700),
+            .init(executablePath: "/bin/Other", cpu: 22, rssKB: 800)
+        ]
+        let result = await ProcessSampler().summarize(rows, count: 3, logicalCPUs: 18, overall: 57.12)
+        let tops = try XCTUnwrap(result)
+        XCTAssertEqual(tops.cpu.map(\.cpuText), ["38.1%", "5.4%", "4.9%"])
+        XCTAssertEqual(tops.memory.first?.cpuText, "1.2%")
+        XCTAssertEqual(tops.cpuBreakdown, """
+            CPU across all cores
+            Blender  38.1%
+            ANECompilerService  5.4%
+            Python  4.9%
+            Other processes  8.7%
+            Idle  42.9%
+            """)
+    }
+
+    func testCPURoundingAndClockSkewCannotOverdrawTheMac() async throws {
+        let rows = ["a", "b", "c"].map {
+            ProcessSampler.ProcessRow(executablePath: "/bin/" + $0, cpu: 100, rssKB: 1)
+        }
+        let sampler = ProcessSampler()
+        for busy in [0.0, 0.1, 49.99, 99.95, 100.0] {
+            let result = await sampler.summarize(rows, count: 3, logicalCPUs: 2, overall: busy)
+            let tops = try XCTUnwrap(result)
+            XCTAssertTrue(tops.cpu.allSatisfy { (0...1000).contains($0.cpuTenths) })
+            let breakdown = try XCTUnwrap(tops.cpuBreakdown)
+            let values = breakdown.split(separator: "\n").compactMap {
+                Double($0.split(separator: " ").last!.dropLast())
+            }
+            XCTAssertEqual(values.count, 5)
+            XCTAssertTrue(values.allSatisfy { $0 >= 0 })
+            XCTAssertEqual(values.reduce(0, +), 100, accuracy: 0.00001)
+        }
+    }
+
+    func testMissingHostSampleDoesNotInventIdleOrRenormalizeLightLoads() async throws {
+        let rows = [ProcessSampler.ProcessRow(executablePath: "/bin/a", cpu: 100, rssKB: 1)]
+        let result = await ProcessSampler().summarize(rows, count: 3, logicalCPUs: 8, overall: nil)
+        let tops = try XCTUnwrap(result)
+        XCTAssertEqual(tops.cpu.first?.cpuText, "12.5%")
+        XCTAssertNil(tops.cpuBreakdown)
     }
 
     func testNativeSamplerFindsItsOwnBundleAndResidentMemory() async throws {
@@ -172,7 +227,8 @@ final class SamplingTests: XCTestCase {
             return URL(fileURLWithPath: bundle).resolvingSymlinksInPath().path == path
         })
         XCTAssertGreaterThan(host.memoryGB, 0)
-        XCTAssertTrue(host.cpu.isFinite && host.cpu >= 0)
+        XCTAssertTrue((0...1000).contains(host.cpuTenths))
+        XCTAssertNotNil(tops?.cpuBreakdown)
         XCTAssertGreaterThan(ProcessSampler.ticksPerSecond, 0)
     }
 

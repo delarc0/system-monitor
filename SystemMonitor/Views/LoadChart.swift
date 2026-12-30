@@ -3,6 +3,7 @@ import SwiftUI
 /// The rows share a time axis. Each metric can have a different first valid sample.
 struct LoadChart: View {
     let sample: Snapshot
+    let cpuBreakdown: String?
     let rank: (ProcessRanking) -> Void
     @Environment(\.panelInk) private var ink
     @State private var cursor: Int?
@@ -22,7 +23,7 @@ struct LoadChart: View {
                 Button { rank(.cpu) } label: {
                     row("CPU", values: history.cpu)
                 }
-                .help("Rank processes by CPU usage")
+                .help(cpuHelp)
                 if sample.gpu.utilization != nil {
                     row("GPU", values: history.gpu)
                 }
@@ -74,6 +75,12 @@ struct LoadChart: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 13)
         }
+    }
+
+    private var cpuHelp: String {
+        let hint = "Click to rank processes by CPU usage"
+        guard selection == nil, let cpuBreakdown else { return hint }
+        return "\(cpuBreakdown)\n\n\(hint)"
     }
 
     private func row(_ label: String, values: [Double]) -> some View {

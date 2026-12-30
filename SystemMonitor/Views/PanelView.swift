@@ -13,7 +13,7 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let sample = metrics.snapshot {
-                LoadChart(sample: sample) { order in
+                LoadChart(sample: sample, cpuBreakdown: metrics.processes?.cpuBreakdown) { order in
                     ranking = order
                     section = .overview
                 }

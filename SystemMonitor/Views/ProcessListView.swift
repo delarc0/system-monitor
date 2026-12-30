@@ -23,7 +23,8 @@ struct ProcessListView: View {
                     .frame(height: 27)
                 }
                 .buttonStyle(RowButtonStyle())
-                .help("Your account only. Open Activity Monitor to see system services.")
+                .help(processHelp)
+                .accessibilityValue(processes?.cpuBreakdown ?? "")
                 .accessibilityHint("Opens Activity Monitor")
                 Spacer()
                 Menu {
@@ -76,7 +77,7 @@ struct ProcessListView: View {
     }
 
     private func row(for entry: ProcessEntry) -> some View {
-        let cpu = String(format: "%.1f%%", entry.cpu)
+        let cpu = entry.cpuText
         let memory = memoryText(entry.memoryGB)
         return HStack(spacing: 8) {
             icon(for: entry).frame(width: 20, height: 20)
@@ -112,11 +113,19 @@ struct ProcessListView: View {
         return String(format: "%.0f MB", gb * 1024)
     }
 
+    private var processHelp: String {
+        let hint = "Your account only. Open Activity Monitor to see system services."
+        guard let breakdown = processes?.cpuBreakdown else { return hint }
+        return "\(breakdown)\n\n\(hint)"
+    }
+
     private func tooltip(for entry: ProcessEntry) -> String {
         let path = entry.instances > 1
             ? "\(entry.instances) processes · \(entry.executablePath)"
             : entry.executablePath
-        return path + "\n100% CPU equals one logical core. Click to open Activity Monitor"
+        let details = path + "\nClick to open Activity Monitor"
+        guard ranking == .cpu, let breakdown = processes?.cpuBreakdown else { return details }
+        return "\(breakdown)\n\n\(details)"
     }
 }
 

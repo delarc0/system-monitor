@@ -96,11 +96,13 @@ struct WeeklyUsage: Sendable {
 struct ProcessEntry: Sendable, Identifiable {
     let id: String
     var name: String               // resolved app name, not the executable
-    var cpu: Double                // 100% is one logical core
+    var cpuTenths: Int             // 1000 is the whole Mac
     var memoryGB: Double
     var bundlePath: String?        // .app bundle, when the row is a real app
     var executablePath: String     // for the tooltip: what actually ran
     var instances: Int             // processes merged into this row
+
+    var cpuText: String { String(format: "%.1f%%", Double(cpuTenths) / 10) }
 }
 
 struct TopProcesses: Sendable {
@@ -108,6 +110,17 @@ struct TopProcesses: Sendable {
 
     var cpu: [ProcessEntry] = []
     var memory: [ProcessEntry] = []
+    var busyTenths: Int?
+
+    // Subtract the numbers people see, so rounding never loses a tenth.
+    var cpuBreakdown: String? {
+        guard let busyTenths else { return nil }
+        let other = busyTenths - cpu.reduce(0) { $0 + $1.cpuTenths }
+        var lines = ["CPU across all cores"] + cpu.map { "\($0.name)  \($0.cpuText)" }
+        lines.append(String(format: "Other processes  %.1f%%", Double(other) / 10))
+        lines.append(String(format: "Idle  %.1f%%", Double(1000 - busyTenths) / 10))
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// Time-aligned histories for the three load graphs.

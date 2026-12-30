@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// The panel, system counters and weekly usage have independent schedules.
+/// Sample the process list and the system together while the panel is open.
 /// Only publishing the results needs to run on the main actor.
 @MainActor
 final class MetricsService: ObservableObject {
@@ -16,7 +16,8 @@ final class MetricsService: ObservableObject {
     private let system = SystemSampler()
     private let codexSampler = CodexSampler()
     private var loop: Task<Void, Never>?
-    private var processLoop: Task<Void, Never>?
+    private var panelSampler: ProcessSampler?
+    private var warmup: Task<Void, Never>?
     private var activity: NSObjectProtocol?
 
     private var checkingConfig = false
@@ -35,29 +36,35 @@ final class MetricsService: ObservableObject {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if let snapshot = await self.system.sample() { self.snapshot = snapshot }
+                let panel = self.panelSampler
+                async let reading = self.system.sample()
+                let tops = await panel?.sampleTops(count: TopProcesses.visibleCount)
+                if let snapshot = await reading { self.snapshot = snapshot }
+                if let panel, panel === self.panelSampler {
+                    self.processes = tops ?? TopProcesses()
+                }
                 self.refreshUsage()
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
         }
     }
 
-    /// Keep the last rows for reopening, but stop sampling as soon as the panel closes.
+    /// Get fresh rows on open without waiting for the next two-second tick.
+    /// Join the shared clock only after the sampler has a baseline.
     func setPanelVisible(_ visible: Bool) {
-        processLoop?.cancel()
-        processLoop = nil
+        warmup?.cancel()
+        warmup = nil
+        panelSampler = nil
+        processes = nil
         guard visible else { return }
 
-        processLoop = Task { [weak self] in
+        warmup = Task { [weak self] in
             let process = ProcessSampler()
-            while !Task.isCancelled {
-                guard let self else { return }
-                let tops = await process.sampleTops(count: TopProcesses.visibleCount)
-                guard !Task.isCancelled else { return }
-                if let tops { self.processes = tops }
-                else if self.processes == nil { self.processes = TopProcesses() }
-                try? await Task.sleep(for: .seconds(Self.interval))
-            }
+            let tops = await process.sampleTops(count: TopProcesses.visibleCount)
+            guard let self, !Task.isCancelled else { return }
+            self.processes = tops ?? TopProcesses()
+            self.panelSampler = process
+            self.warmup = nil
         }
         refreshUsage(forceCheck: true)
     }
@@ -92,7 +99,7 @@ final class MetricsService: ObservableObject {
             claude = allowance.updated(current: claude, config: config, now: Date())
             guard let path, cliTask == nil, allowance.shouldFetch(
                 cliEnabled: AppPreferences.shared.allowClaudeCLI,
-                usage: claude, panelOpen: processLoop != nil, now: Date()
+                usage: claude, panelOpen: panelSampler != nil || warmup != nil, now: Date()
             ) else { return }
             fetchClaudeUsage(path)
         }

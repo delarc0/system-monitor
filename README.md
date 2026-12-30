@@ -11,7 +11,9 @@ Track CPU, GPU and memory in your Mac’s menu bar. Click to see which apps are 
 
 ## Reading the panel
 
-In the screenshot, Blender is using 685% CPU while the Mac is at 57%. In the process list, 100% means one logical core. The CPU graph measures the whole Mac.
+The CPU graph and app list both use the whole Mac as 100%. In the screenshot, Blender uses 38.1% of the Mac’s CPU.
+
+Hover over the **CPU** label or a CPU process row for a breakdown that adds up to 100%. It shows the three busiest apps in your account, **Other processes** (including system services and apps outside the top three) and **Idle**.
 
 - Each orange bar covers a two-second sample. Move the pointer over a graph to read CPU, GPU and memory at the same instant. Move away to see the latest numbers.
 - Click the **CPU** or **Memory** row to rank your three busiest apps. You can also use the menu next to **My processes**. Helpers count toward their parent app. Click an app to open Activity Monitor, or right-click it to reveal it in Finder.

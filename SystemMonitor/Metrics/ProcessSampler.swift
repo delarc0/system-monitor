@@ -51,10 +51,16 @@ actor ProcessSampler {
                 rssKB: Double(counter.residentBytes) / 1024
             ))
         }
-        return summarize(rows, count: count)
+        // The dashboard has its own clock. Measure idle over the exact interval
+        // used for these processes, including the short first sample on open.
+        let overall = last.host.flatMap { start in
+            current.host.flatMap { CPUSampler.usage(from: start, to: $0) }
+        }
+        return summarize(rows, count: count, logicalCPUs: ProcessInfo.processInfo.activeProcessorCount,
+                         overall: overall)
     }
 
-    func summarize(_ rows: [ProcessRow], count: Int) -> TopProcesses? {
+    func summarize(_ rows: [ProcessRow], count: Int, logicalCPUs: Int, overall: Double?) -> TopProcesses? {
         guard !rows.isEmpty else { return nil }
         var current: [String: ResolvedApp] = [:]
         var aggregate: [String: Aggregate] = [:]
@@ -70,7 +76,7 @@ actor ProcessSampler {
         }
         resolvedCache = current
 
-        func entries(by metric: (Aggregate) -> Double, prefix: String) -> [ProcessEntry] {
+        func ranked(by metric: (Aggregate) -> Double) -> ArraySlice<(key: String, value: Aggregate)> {
             aggregate
                 .filter { metric($0.value) > 0 }
                 .sorted {
@@ -78,23 +84,35 @@ actor ProcessSampler {
                     return a == b ? $0.key < $1.key : a > b
                 }
                 .prefix(max(0, count))
-                .map { key, value in
-                    ProcessEntry(
-                        id: "\(prefix)-\(key)",
-                        name: value.app.name,
-                        cpu: value.cpu,
-                        memoryGB: value.rssKB / 1024 / 1024,
-                        bundlePath: value.app.bundlePath,
-                        executablePath: value.path,
-                        instances: value.count
-                    )
-                }
         }
 
-        return TopProcesses(
-            cpu: entries(by: { $0.cpu }, prefix: "cpu"),
-            memory: entries(by: { $0.rssKB / 1024 / 1024 }, prefix: "mem")
-        )
+        let cpu = ranked { $0.cpu }
+        let cores = Double(max(1, logicalCPUs))
+        let busy = overall.map { Int(($0 * 10).rounded()) }
+        var remaining = busy ?? 1000
+        // Kernel ticks and per-process time have different granularity. Only
+        // scale down if the visible apps exceed the measured busy time.
+        let sum = cpu.reduce(0.0) { $0 + $1.value.cpu }
+        let scale = sum > 0 ? min(10 / cores, Double(remaining) / sum) : 10 / cores
+        var shares: [String: Int] = [:]
+        for (key, app) in cpu {
+            let tenths = min(remaining, Int((app.cpu * scale).rounded()))
+            shares[key] = tenths
+            remaining -= tenths
+        }
+
+        func entry(_ key: String, _ value: Aggregate) -> ProcessEntry {
+            ProcessEntry(
+                id: key,
+                name: value.app.name,
+                cpuTenths: shares[key] ?? min(1000, Int((value.cpu * scale).rounded())),
+                memoryGB: value.rssKB / 1024 / 1024,
+                bundlePath: value.app.bundlePath,
+                executablePath: value.path,
+                instances: value.count
+            )
+        }
+        return TopProcesses(cpu: cpu.map(entry), memory: ranked { $0.rssKB }.map(entry), busyTenths: busy)
     }
 
     // MARK: - Name resolution
@@ -160,7 +178,7 @@ actor ProcessSampler {
 
     struct ProcessRow {
         let executablePath: String
-        let cpu: Double
+        let cpu: Double  // Raw CPU time, 100% per logical processor.
         let rssKB: Double
     }
 
@@ -178,6 +196,7 @@ actor ProcessSampler {
 
     private struct Sample {
         let time: TimeInterval
+        let host: host_cpu_load_info?
         let counters: [pid_t: Counter]
     }
 
@@ -206,6 +225,7 @@ actor ProcessSampler {
         guard filled > 0, Int(filled) < pids.count * stride else { return nil }
 
         let time = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+        let host = CPUSampler.readTicks()
         var counters: [pid_t: Counter] = [:]
         counters.reserveCapacity(Int(filled) / stride)
         for pid in pids.prefix(Int(filled) / stride) where pid > 0 {
@@ -223,6 +243,6 @@ actor ProcessSampler {
                 residentBytes: info.ri_resident_size
             )
         }
-        return counters.isEmpty ? nil : Sample(time: time, counters: counters)
+        return counters.isEmpty ? nil : Sample(time: time, host: host, counters: counters)
     }
 }
