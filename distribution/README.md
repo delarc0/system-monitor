@@ -26,6 +26,8 @@ Use a higher version than the current one. The script runs the test suite before
 
 `--publish` requires main to include the latest remote commit and the version to be unused. It pushes main, creates the GitHub Release from that commit, then publishes the appcast. If a publish stops partway through, check the release commit, tag, uploaded archive and feed before resuming the missing step. Reuse the exact signed archive for that version.
 
+The script waits up to ten minutes for the URL in the exported app to serve the signed feed byte for byte. Let that check finish before pushing a demo or other change to `gh-pages`. A later push can cancel the deployment. If the check times out, the GitHub release already exists. Check the [Pages deployment](https://github.com/delarc0/system-monitor/actions) and verify the feed again from the release commit with `curl -fsSL https://delarc0.github.io/system-monitor/appcast.xml | cmp distribution/appcast.xml -`. A match produces no output.
+
 ## Homebrew
 
 After publishing, download the release ZIP and compare its SHA-256 with the signed archive you shipped. Update `version` and `sha256` in the [Homebrew cask](https://github.com/delarc0/homebrew-tap/blob/main/Casks/system-monitor.rb). Run `brew style` and `brew audit --online --cask` on the updated cask before pushing the tap. Check `brew livecheck --cask delarc0/tap/system-monitor` against the published version. The app still handles its own updates through Sparkle.

@@ -123,6 +123,7 @@ xcodebuild -exportArchive -archivePath build/SystemMonitor.xcarchive \
 
 APP="build/export/$APP_NAME"
 [ -d "$APP" ] || fail "export succeeded but $APP is missing"
+FEED="$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist")" || fail "exported app has no update feed"
 
 mkdir -p build/releases
 ZIP="build/releases/SystemMonitor-$VERSION.zip"
@@ -235,9 +236,19 @@ gh api "repos/${REPO}/pages" >/dev/null 2>&1 || \
   gh api "repos/${REPO}/pages" -X POST -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null 2>&1 || \
   gh api "repos/${REPO}/pages" >/dev/null
 
+# A successful push can leave Pages queued or serving yesterday's feed.
+step "Verifying the public update feed"
+deadline=$((SECONDS + 600))
+until curl -fsSL --max-time 10 "$FEED" | cmp -s distribution/appcast.xml -; do
+  if (( SECONDS >= deadline )); then
+    fail "v${VERSION} is on GitHub but the signed feed could not be verified at $FEED. Check the Pages deployment before retrying. Do not republish the release."
+  fi
+  sleep 10
+done
+
 step "Done"
 cat <<EOF
   System Monitor ${VERSION} (build ${BUILD}) released.
     Release: https://github.com/${REPO}/releases/tag/v${VERSION}
-    Appcast: https://delarc0.github.io/system-monitor/appcast.xml
+    Appcast: ${FEED}
 EOF
