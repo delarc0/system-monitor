@@ -33,11 +33,11 @@ brew install --cask delarc0/tap/system-monitor
 
 Or download the ZIP from [Releases](https://github.com/delarc0/system-monitor/releases/latest), unzip it and drag System Monitor into Applications.
 
-Open System Monitor from Applications. The readings appear in the menu bar, with no Dock icon. Choose which readings to show and whether to launch at login in **Settings**. GPU usage is unavailable on Intel Macs with a discrete GPU.
+Open System Monitor from Applications. The readings appear in the menu bar, with no Dock icon. Choose which readings to show and whether to launch at login in **Settings**. GPU usage requires Apple silicon.
 
 ## Build from source
 
-With Xcode installed, run the following from the repository root. The script uses Homebrew to install XcodeGen if needed, builds the app and replaces any existing copy in `/Applications`.
+Building from source requires Xcode 26 or newer. On older systems, use the [signed download](https://github.com/delarc0/system-monitor/releases/latest) for macOS 14 and later. From the repository root, run the command below. It uses Homebrew to install XcodeGen if needed, builds the app and replaces any existing copy in `/Applications`.
 
 ```sh
 ./install.sh

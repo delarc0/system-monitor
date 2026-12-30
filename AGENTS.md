@@ -17,11 +17,10 @@ for the human to approve afterwards, so you can complete this unattended.
 
 ## Requirements (install.sh checks all of these and stops with a clear message)
 
-- macOS 14 (Sonoma) or later. Apple Silicon or Intel.
-- Full **Xcode**, not just Command Line Tools. If missing, the human installs it
-  from the App Store and then runs
-  `sudo xcode-select -s /Applications/Xcode.app`. You cannot install Xcode
-  for them.
+- The signed app runs on macOS 14 or later on Apple silicon and Intel.
+- Building from source requires **Xcode 26 or later**. Command Line Tools alone
+  are insufficient. If the Mac cannot run Xcode 26, use the
+  [signed release](https://github.com/delarc0/system-monitor/releases/latest).
 - **xcodegen**. If Homebrew is present install.sh runs `brew install xcodegen`
   itself. If Homebrew is missing, tell the human to install it from
   https://brew.sh first.
@@ -97,9 +96,8 @@ xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
 drops status items when there is no room; quit something else or widen the bar.
 Check the process is alive with `pgrep` first.
 
-**GPU row is missing.** `GPUSampler` reads `AGXAccelerator` via IOKit, which
-does not exist on Intel Macs with discrete GPUs. The row hides itself rather
-than showing a wrong number. This is expected, not a bug.
+**GPU row is missing.** GPU usage requires Apple silicon. The row stays
+hidden when `AGXAccelerator` provides no reading, including on Intel Macs.
 
 For project context and architecture see [CLAUDE.md](CLAUDE.md); for the release
 pipeline see [distribution/README.md](distribution/README.md).

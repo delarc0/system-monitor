@@ -9,9 +9,9 @@ The feed is GitHub Pages (`delarc0.github.io/system-monitor/appcast.xml`, set as
 `./scripts/release.sh --check` reports what is missing. The Sparkle key is done (below); the rest is per Mac.
 
 1. Signing: sign in to Xcode as the team's account holder (Settings > Accounts). Nothing else. The export signs as Developer ID through Apple's cloud signing, so no local certificate is needed. `--check` can't see this; the archive step fails if it's missing.
-2. Notary profile: `xcrun notarytool store-credentials AC_NOTARY --apple-id erik@lab37.io --team-id 4D2U237VRC`, using an app-specific password from appleid.apple.com.
+2. Save the notary profile with `xcrun notarytool store-credentials AC_NOTARY --apple-id <apple-id> --team-id <team-id>`. Substitute the release account and team, and enter the app-specific password when prompted.
 
-The Sparkle key is this app's own, separate from Bark's: `--account system-monitor` in LAB37 Studio's login keychain, with a backup at `~/.config/system-monitor/sparkle-ed25519.key`. Lose it and installed copies can never update again. To use it on another Mac: `generate_keys --account system-monitor -f <that file>`.
+Keep the Sparkle signing key in the login keychain under `--account system-monitor` and store a secure backup separately. Existing installations trust the matching public key. To restore the signing key on another release Mac, use `generate_keys --account system-monitor -f <backup-file>`.
 
 Versions from 0.5.0 check for updates automatically. The panel shows an available update and brings the Sparkle prompt forward when clicked.
 
@@ -22,7 +22,7 @@ Versions from 0.5.0 check for updates automatically. The panel shows an availabl
 ./scripts/release.sh 0.5.2 --publish   # the same, then ship it
 ```
 
-Use a higher version than the current one. The script runs the test suite before changing version numbers. Staging leaves the version and appcast changes uncommitted. Follow the staging output to undo those changes before publishing.
+Use a higher version than the current one. The script tests the source, passes the new version and build to Xcode, and checks both in the exported app. The tracked version and feed change only after signing succeeds. If archiving or signing fails, retry the same version. Successful local staging leaves the changes uncommitted. Follow the staging output to undo those changes before publishing.
 
 `--publish` requires main to include the latest remote commit and the version to be unused. It pushes main, creates the GitHub Release from that commit, then publishes the appcast. If a publish stops partway through, check the release commit, tag, uploaded archive and feed before resuming the missing step. Reuse the exact signed archive for that version.
 

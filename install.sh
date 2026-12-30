@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # System Monitor installer: builds from source and installs to /Applications.
-# One command, no Apple Developer account needed. Apple Silicon or Intel,
-# macOS 14+.
+# Building from source needs Xcode 26 or newer. No Apple Developer account needed.
 #
 #   ./install.sh
 #
@@ -27,10 +26,10 @@ os_major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$os_major" -ge 14 ] 2>/dev/null \
   || die "System Monitor requires macOS 14 or later. This Mac is $(sw_vers -productVersion)."
 
-if ! xcodebuild -version >/dev/null 2>&1; then
-  die "Full Xcode is required (Command Line Tools alone can't build this).
-   Install Xcode from the App Store, then run:  sudo xcode-select -s /Applications/Xcode.app"
-fi
+xcode_major="$(xcodebuild -version 2>/dev/null | awk -F '[ .]' '/^Xcode / {print $2}')" || xcode_major=""
+[ "$xcode_major" -ge 26 ] 2>/dev/null || die "Building from source requires Xcode 26 or newer.
+   Select a compatible Xcode or download the signed app for macOS 14 and later:
+   https://github.com/delarc0/system-monitor/releases/latest"
 
 if ! command -v xcodegen >/dev/null 2>&1; then
   if command -v brew >/dev/null 2>&1; then

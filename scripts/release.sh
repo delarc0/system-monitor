@@ -95,6 +95,7 @@ if [ "$PUBLISH" = 1 ]; then
 fi
 
 preflight
+BASE="$(git rev-parse HEAD)"
 
 step "Testing"
 LOG="$(mktemp -t system-monitor-release)"
@@ -103,15 +104,11 @@ xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor \
   CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Automatic test >"$LOG" 2>&1 \
   || { tail -25 "$LOG"; fail "tests failed. Full log: $LOG"; }
 
-step "Version $OLD -> $VERSION (build $BUILD)"
-sed -i '' -E "s/(MARKETING_VERSION: ).*/\1\"$VERSION\"/; s/(CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml
-grep -Fq "MARKETING_VERSION: \"$VERSION\"" project.yml || fail "version bump did not apply"
-grep -Fq "CURRENT_PROJECT_VERSION: \"$BUILD\"" project.yml || fail "build bump did not apply"
-xcodegen generate >/dev/null
-
-step "Archiving"
+# Keep tracked files unchanged through signing so the same version can be retried.
+step "Archiving $VERSION (build $BUILD)"
 rm -rf build/SystemMonitor.xcarchive build/export
 xcodebuild -project SystemMonitor.xcodeproj -scheme SystemMonitor -configuration Release \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
   -clonedSourcePackagesDirPath build/SourcePackages \
   -archivePath build/SystemMonitor.xcarchive -allowProvisioningUpdates archive >"$LOG" 2>&1 \
   || { tail -25 "$LOG"; fail "archive failed. Is this Mac signed in to Xcode (Settings > Accounts)? Full log: $LOG"; }
@@ -123,6 +120,8 @@ xcodebuild -exportArchive -archivePath build/SystemMonitor.xcarchive \
 
 APP="build/export/$APP_NAME"
 [ -d "$APP" ] || fail "export succeeded but $APP is missing"
+[ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VERSION" ] || fail "wrong exported version"
+[ "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = "$BUILD" ] || fail "wrong exported build"
 FEED="$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist")" || fail "exported app has no update feed"
 
 mkdir -p build/releases
@@ -169,7 +168,9 @@ ED_LINE="$("$SIGN_UPDATE" --account system-monitor "$ZIP")"
 
 step "Appcast"
 URL="https://github.com/${REPO}/releases/download/v${VERSION}/SystemMonitor-${VERSION}.zip"
-ITEM="$(mktemp)"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+ITEM="$STAGE/item.xml"
 cat > "$ITEM" <<EOF
 
         <item>
@@ -184,13 +185,30 @@ cat > "$ITEM" <<EOF
                 type="application/octet-stream" />
         </item>
 EOF
-sed -i '' "/<language>en<\/language>/r ${ITEM}" distribution/appcast.xml
-rm -f "$ITEM"
-xmllint --noout distribution/appcast.xml || fail "appcast.xml is not valid XML after insertion"
+sed "/<language>en<\/language>/r ${ITEM}" distribution/appcast.xml > "$STAGE/appcast.xml"
+xmllint --noout "$STAGE/appcast.xml" || fail "appcast.xml is not valid XML after insertion"
 # sed exits 0 when its anchor is missing, which would publish a feed without this release.
-grep "<sparkle:version>${BUILD}</sparkle:version>" distribution/appcast.xml >/dev/null \
+grep "<sparkle:version>${BUILD}</sparkle:version>" "$STAGE/appcast.xml" >/dev/null \
   || fail "appcast.xml has no entry for build ${BUILD}"
-bold "distribution/appcast.xml updated"
+sed -E "s/(MARKETING_VERSION: ).*/\1\"$VERSION\"/; s/(CURRENT_PROJECT_VERSION: ).*/\1\"$BUILD\"/" project.yml > "$STAGE/project.yml"
+grep -Fq "MARKETING_VERSION: \"$VERSION\"" "$STAGE/project.yml" || fail "version bump did not apply"
+grep -Fq "CURRENT_PROJECT_VERSION: \"$BUILD\"" "$STAGE/project.yml" || fail "build bump did not apply"
+
+# Only undo our own writes. Preserve edits made during the build or by a commit hook.
+if [ "$(git rev-parse HEAD)" != "$BASE" ] || ! git diff --quiet || ! git diff --cached --quiet; then
+  fail "source changed during the release"
+fi
+cleanup_stage() {
+  if [ "$?" -ne 0 ]; then
+    for file in project.yml distribution/appcast.xml; do
+      if cmp -s "$file" "$STAGE/${file##*/}"; then git restore --worktree -- "$file"; fi
+    done
+  fi
+  rm -rf "$STAGE"
+}
+trap cleanup_stage EXIT
+cp "$STAGE/project.yml" project.yml
+cp "$STAGE/appcast.xml" distribution/appcast.xml
 
 if [ "$PUBLISH" != 1 ]; then
   step "Staged only, nothing pushed"
@@ -206,8 +224,8 @@ EOF
 fi
 
 step "Publishing: release commit"
-git add project.yml distribution/appcast.xml
-git commit -m "Release ${VERSION}"
+git commit --only -m "Release ${VERSION}" -- project.yml distribution/appcast.xml
+trap 'rm -rf "$STAGE"' EXIT
 trap 'printf "\033[1;31mPUBLISH INCOMPLETE:\033[0m the release commit exists. Check origin/main, the GitHub Release and gh-pages to see how far it got.\n" >&2' ERR
 git push origin HEAD:main
 
