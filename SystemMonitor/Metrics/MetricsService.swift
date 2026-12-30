@@ -110,7 +110,15 @@ final class MetricsService: ObservableObject {
         allowance.attemptedAt = start
         let account = allowance.account
         cliTask = Task {
-            defer { cliTask = nil }
+            defer {
+                cliTask = nil
+                if Task.isCancelled {
+                    // A cancelled request doesn't count towards the retry limit. If the
+                    // switch was turned back on during shutdown, the first refresh saw a busy CLI.
+                    allowance.attemptedAt = nil
+                    if AppPreferences.shared.allowClaudeCLI { refreshUsage(forceCheck: true) }
+                }
+            }
             guard !Task.isCancelled, let usage = await ClaudeSampler.fetch(path), !Task.isCancelled else { return }
             // The account or the saved value can change during a slow command.
             let latest = await Task.detached(priority: .utility) { ClaudeSampler.readSaved() }.value

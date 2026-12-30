@@ -3,13 +3,15 @@ import Foundation
 /// Codex writes limit snapshots alongside other session events. Keep only the
 /// weekly reading, never session text. No login, network request or CLI process.
 actor CodexSampler {
-    private struct File {
+    private struct File: Equatable {
         let url: URL
         let modified: Date
+        let identifier: UInt64?
+        let size: Int
     }
 
     private struct Reading {
-        let modified: Date
+        let file: File
         let usage: WeeklyUsage?
     }
     private var cache: [URL: Reading] = [:]
@@ -21,13 +23,17 @@ actor CodexSampler {
         let root = sessions ?? URL(fileURLWithPath: home).appending(path: "sessions")
         var next: [URL: Reading] = [:]
         for file in recentFiles(in: root, now: now) {
-            let prior = cache[file.url]
-            if prior?.modified == file.modified {
+            // A session path can be reused after rotation, even with the same timestamp.
+            let prior = cache[file.url].flatMap {
+                file.identifier != nil && file.identifier == $0.file.identifier ? $0 : nil
+            }
+            if prior?.file == file {
                 next[file.url] = prior
             } else {
                 // A long tool result can push the previous event past the read limit.
-                let usage = Self.readTail(file.url, now: now) ?? prior?.usage
-                next[file.url] = Reading(modified: file.modified, usage: usage)
+                let fallback = prior.flatMap { file.size > max($0.file.size, Self.tailSize) ? $0.usage : nil }
+                let usage = Self.readTail(file.url, now: now) ?? fallback
+                next[file.url] = Reading(file: file, usage: usage)
             }
         }
         cache = next
@@ -46,7 +52,9 @@ actor CodexSampler {
         let manager = FileManager.default
         guard manager.fileExists(atPath: root.path) else { return [] }
         let calendar = Calendar(identifier: .gregorian)
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let keys: Set<URLResourceKey> = [
+            .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey, .fileIdentifierKey, .fileSizeKey
+        ]
         var files: [File] = []
         for offset in 0...7 {
             guard let date = calendar.date(byAdding: .day, value: -offset, to: now) else { continue }
@@ -55,9 +63,9 @@ actor CodexSampler {
             let urls = try? manager.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: Array(keys))
             for url in urls ?? [] where url.lastPathComponent.hasPrefix("rollout-") && url.pathExtension == "jsonl" {
                 guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
-                      info.isSymbolicLink == false, let modified = info.contentModificationDate,
+                      info.isSymbolicLink == false, let modified = info.contentModificationDate, let size = info.fileSize,
                       now.timeIntervalSince(modified) < Self.maxAge else { continue }
-                files.append(File(url: url, modified: modified))
+                files.append(File(url: url, modified: modified, identifier: info.fileIdentifier, size: size))
             }
         }
         return Array(files.sorted { $0.modified > $1.modified }.prefix(4))

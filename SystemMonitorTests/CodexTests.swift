@@ -65,6 +65,31 @@ final class CodexTests: XCTestCase {
         XCTAssertEqual(latest?.percent, 73)
     }
 
+    func testReplacedOrTruncatedSessionCannotInheritUsage() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = try testFolder(in: root)
+        defer { try? manager.removeItem(at: root) }
+        let file = folder.appending(path: "rollout-one.jsonl")
+        let reader = CodexSampler()
+        func write(_ text: String, replace: Bool = false) async throws -> Double? {
+            try Data(text.utf8).write(to: file, options: replace ? .atomic : [])
+            try manager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+            return await reader.sample(sessions: root, now: now)?.percent
+        }
+
+        let initial = try await write(event(63))
+        XCTAssertEqual(initial, 63)
+        let replaced = try await write(event(42), replace: true)
+        XCTAssertEqual(replaced, 42, "same path, date and length but a new file")
+        let rotated = try await write(String(repeating: "x", count: 70_000), replace: true)
+        XCTAssertNil(rotated, "a larger replacement is not an append")
+        let fresh = try await write(event(25))
+        XCTAssertEqual(fresh, 25)
+        let truncated = try await write("{}")
+        XCTAssertNil(truncated)
+    }
+
     func testBoundedTailAndCacheAcrossAppendsAndRemoval() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
