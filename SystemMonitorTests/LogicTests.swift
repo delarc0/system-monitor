@@ -38,13 +38,19 @@ final class LogicTests: XCTestCase {
 
     func testProcessCPUUsesOneCoreAndResetsOnPIDReuse() {
         typealias Counter = ProcessSampler.Counter
-        let now = Counter(started: 100, cpuTicks: 550, residentBytes: 512)
-        let previous = Counter(started: 100, cpuTicks: 250, residentBytes: 512)
+        var info = rusage_info_v2()
+        info.ri_proc_start_abstime = 100
+        info.ri_user_time = 250
+        let previous = Counter(info)
+        info.ri_system_time = 300
+        let now = Counter(info)
         XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 200), 150)
         XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 0), 0)
         XCTAssertEqual(now.cpu(since: nil, elapsedTicks: 200), 0)
         XCTAssertEqual(previous.cpu(since: now, elapsedTicks: 200), 0)
-        let reused = Counter(started: 200, cpuTicks: 650, residentBytes: 512)
+        info.ri_proc_start_abstime = 200
+        info.ri_user_time += 100
+        let reused = Counter(info)
         XCTAssertEqual(reused.cpu(since: now, elapsedTicks: 200), 0)
     }
 

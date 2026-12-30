@@ -147,16 +147,23 @@ final class SamplingTests: XCTestCase {
         }
     }
 
+    func testProcessMemoryUsesPhysicalFootprintInsteadOfResidentSize() {
+        var info = rusage_info_v2()
+        info.ri_resident_size = 64 * 1024 * 1024
+        info.ri_phys_footprint = 3 * 1024 * 1024 * 1024
+        XCTAssertEqual(ProcessSampler.Counter(info).footprintGB, 3)
+    }
+
     func testGroupingCombinesHelpersButKeepsDifferentAppsWithSameNameSeparate() async throws {
         XCTAssertFalse(ProcessSampler.canReadMetadata("/Users/example/Documents/Editor.app"))
         XCTAssertFalse(ProcessSampler.canReadMetadata("/Volumes/Work/Editor.app"))
         XCTAssertTrue(ProcessSampler.canReadMetadata("/Applications/Editor.app"))
         let rows: [ProcessSampler.ProcessRow] = [
-            .init(executablePath: "/A/Editor.app/Contents/MacOS/Editor", cpu: 50, rssKB: 512),
-            .init(executablePath: "/A/Editor.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", cpu: 20, rssKB: 512),
-            .init(executablePath: "/B/Editor.app/Contents/MacOS/Editor", cpu: 60, rssKB: 1048576),
-            .init(executablePath: "/usr/libexec/mds", cpu: 2, rssKB: 50),
-            .init(executablePath: "/usr/libexec/mdworker", cpu: 3, rssKB: 50)
+            .init(executablePath: "/A/Editor.app/Contents/MacOS/Editor", cpu: 50, footprintGB: 0.5),
+            .init(executablePath: "/A/Editor.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", cpu: 20, footprintGB: 0.5),
+            .init(executablePath: "/B/Editor.app/Contents/MacOS/Editor", cpu: 60, footprintGB: 2),
+            .init(executablePath: "/usr/libexec/mds", cpu: 2, footprintGB: 0.125),
+            .init(executablePath: "/usr/libexec/mdworker", cpu: 3, footprintGB: 0.125)
         ]
         let tops = await ProcessSampler().summarize(rows, count: 5, logicalCPUs: 4, overall: 40)
         let result = try XCTUnwrap(tops)
@@ -164,18 +171,18 @@ final class SamplingTests: XCTestCase {
         XCTAssertEqual(result.cpu.map(\.instances), [2, 1, 2])
         XCTAssertEqual(result.cpu.first?.bundlePath, "/A/Editor.app")
         XCTAssertEqual(result.memory.first?.bundlePath, "/B/Editor.app")
-        XCTAssertEqual(result.memory.first?.memoryGB, 1)
-        XCTAssertEqual(result.cpu.first?.memoryGB, 1.0 / 1024)
+        XCTAssertEqual(result.memory.first?.memoryGB, 2)
+        XCTAssertEqual(result.cpu.first?.memoryGB, 1)
         XCTAssertEqual(result.memory.first?.cpuTenths, 150)
         XCTAssertEqual(Set(result.cpu.map(\.id)).count, 3)
     }
 
     func testCPUUsesWholeMacAndOtherIncludesUnlistedAppsAndSystemWork() async throws {
         let rows: [ProcessSampler.ProcessRow] = [
-            .init(executablePath: "/bin/Blender", cpu: 685.2, rssKB: 500),
-            .init(executablePath: "/bin/ANECompilerService", cpu: 97.6, rssKB: 30),
-            .init(executablePath: "/bin/Python", cpu: 88.1, rssKB: 700),
-            .init(executablePath: "/bin/Other", cpu: 22, rssKB: 800)
+            .init(executablePath: "/bin/Blender", cpu: 685.2, footprintGB: 0.5),
+            .init(executablePath: "/bin/ANECompilerService", cpu: 97.6, footprintGB: 0.03),
+            .init(executablePath: "/bin/Python", cpu: 88.1, footprintGB: 0.7),
+            .init(executablePath: "/bin/Other", cpu: 22, footprintGB: 0.8)
         ]
         let result = await ProcessSampler().summarize(rows, count: 3, logicalCPUs: 18, overall: 57.12)
         let tops = try XCTUnwrap(result)
@@ -193,7 +200,7 @@ final class SamplingTests: XCTestCase {
 
     func testCPURoundingAndClockSkewCannotOverdrawTheMac() async throws {
         let rows = ["a", "b", "c"].map {
-            ProcessSampler.ProcessRow(executablePath: "/bin/" + $0, cpu: 100, rssKB: 1)
+            ProcessSampler.ProcessRow(executablePath: "/bin/" + $0, cpu: 100, footprintGB: 1)
         }
         let sampler = ProcessSampler()
         for busy in [0.0, 0.1, 49.99, 99.95, 100.0] {
@@ -211,14 +218,14 @@ final class SamplingTests: XCTestCase {
     }
 
     func testMissingHostSampleDoesNotInventIdleOrRenormalizeLightLoads() async throws {
-        let rows = [ProcessSampler.ProcessRow(executablePath: "/bin/a", cpu: 100, rssKB: 1)]
+        let rows = [ProcessSampler.ProcessRow(executablePath: "/bin/a", cpu: 100, footprintGB: 1)]
         let result = await ProcessSampler().summarize(rows, count: 3, logicalCPUs: 8, overall: nil)
         let tops = try XCTUnwrap(result)
         XCTAssertEqual(tops.cpu.first?.cpuText, "12.5%")
         XCTAssertNil(tops.cpuBreakdown)
     }
 
-    func testNativeSamplerFindsItsOwnBundleAndResidentMemory() async throws {
+    func testNativeSamplerFindsItsOwnBundleAndFootprint() async throws {
         let path = Bundle.main.bundleURL.resolvingSymlinksInPath().path
         let tops = await ProcessSampler().sampleTops(count: .max)
         let host = try XCTUnwrap(tops?.memory.first { entry in

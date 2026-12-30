@@ -18,6 +18,7 @@ Hover over the **CPU** label or a CPU process row for a breakdown that adds up t
 - Each orange bar covers a two-second sample. Move the pointer over a graph to read CPU, GPU and memory at the same instant. Move away to see the latest numbers.
 - Click the **CPU** or **Memory** row to rank your three busiest apps. You can also use the menu next to **My processes**. Helpers count toward their parent app. Click an app to open Activity Monitor, or right-click it to reveal it in Finder.
 - Hover over **Memory** for capacity and swap. The memory colour in the menu bar follows macOS memory pressure.
+- The Memory list ranks apps by the memory macOS charges to each app and its helpers, including compressed memory. The graph shows usage across the whole Mac, so the three app totals can differ from it.
 - Choose **Disk & network** for free space, disk activity and network history. Downloads run above the line and uploads below it. A disk warning appears below 10% free space.
 - Click the weekly meters for reset dates. The fill shows how much you’ve used. Each tick marks how much of that week has passed. A meter appears only when there’s a reading.
 - Open the **…** menu for Settings, update checks and Quit.

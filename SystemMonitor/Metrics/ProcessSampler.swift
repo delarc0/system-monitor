@@ -16,7 +16,7 @@ actor ProcessSampler {
 
     private struct Aggregate {
         var cpu: Double
-        var rssKB: Double
+        var footprintGB: Double
         let app: ResolvedApp
         let path: String
         var count: Int
@@ -48,7 +48,7 @@ actor ProcessSampler {
             rows.append(ProcessRow(
                 executablePath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self),
                 cpu: counter.cpu(since: last.counters[pid], elapsedTicks: ticks),
-                rssKB: Double(counter.residentBytes) / 1024
+                footprintGB: counter.footprintGB
             ))
         }
         // The dashboard has its own clock. Measure idle over the exact interval
@@ -70,8 +70,8 @@ actor ProcessSampler {
             current[path] = app
             // Copies can share a Finder name but have different reveal targets.
             let key = app.key
-            aggregate[key, default: Aggregate(cpu: 0, rssKB: 0, app: app, path: path, count: 0)].cpu += row.cpu
-            aggregate[key]?.rssKB += row.rssKB
+            aggregate[key, default: Aggregate(cpu: 0, footprintGB: 0, app: app, path: path, count: 0)].cpu += row.cpu
+            aggregate[key]?.footprintGB += row.footprintGB
             aggregate[key]?.count += 1
         }
         resolvedCache = current
@@ -106,13 +106,13 @@ actor ProcessSampler {
                 id: key,
                 name: value.app.name,
                 cpuTenths: shares[key] ?? min(1000, Int((value.cpu * scale).rounded())),
-                memoryGB: value.rssKB / 1024 / 1024,
+                memoryGB: value.footprintGB,
                 bundlePath: value.app.bundlePath,
                 executablePath: value.path,
                 instances: value.count
             )
         }
-        return TopProcesses(cpu: cpu.map(entry), memory: ranked { $0.rssKB }.map(entry), busyTenths: busy)
+        return TopProcesses(cpu: cpu.map(entry), memory: ranked { $0.footprintGB }.map(entry), busyTenths: busy)
     }
 
     // MARK: - Name resolution
@@ -179,13 +179,20 @@ actor ProcessSampler {
     struct ProcessRow {
         let executablePath: String
         let cpu: Double  // Raw CPU time, 100% per logical processor.
-        let rssKB: Double
+        let footprintGB: Double
     }
 
     struct Counter {
         let started: UInt64
         let cpuTicks: UInt64
-        let residentBytes: UInt64
+        let footprintGB: Double
+
+        init(_ info: rusage_info_v2) {
+            started = info.ri_proc_start_abstime
+            cpuTicks = info.ri_user_time + info.ri_system_time
+            // Resident size misses compressed and private GPU memory and counts shared mappings.
+            footprintGB = Double(info.ri_phys_footprint) / 1_073_741_824
+        }
 
         func cpu(since last: Counter?, elapsedTicks: Double) -> Double {
             // macOS reuses PIDs. Never charge a new process for its predecessor.
@@ -237,11 +244,7 @@ actor ProcessSampler {
                 }
             }
             guard status == 0 else { continue }
-            counters[pid] = Counter(
-                started: info.ri_proc_start_abstime,
-                cpuTicks: info.ri_user_time + info.ri_system_time,
-                residentBytes: info.ri_resident_size
-            )
+            counters[pid] = Counter(info)
         }
         return counters.isEmpty ? nil : Sample(time: time, host: host, counters: counters)
     }
