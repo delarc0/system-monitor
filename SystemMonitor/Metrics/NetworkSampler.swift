@@ -38,9 +38,9 @@ final class NetworkSampler {
     /// Interfaces that would double-count or add noise: `utun` (VPN/Tailscale, where
     /// the same bytes already traverse the physical link), `awdl`/`llw` (AirDrop
     /// and low-latency WLAN), `anpi` (internal baseband link), plus the usual
-    /// virtual and bridged families.
+    /// virtual and bridged families. Count VLANs and bonds at the physical ports.
     private static let skippedPrefixes = [
-        "utun", "ipsec", "awdl", "llw", "anpi", "ap", "bridge", "gif", "stf", "feth", "vmenet"
+        "utun", "ipsec", "awdl", "llw", "anpi", "ap", "bridge", "gif", "stf", "feth", "vmenet", "vlan", "bond"
     ]
 
     func readCounters() -> Counters? {
@@ -56,10 +56,13 @@ final class NetworkSampler {
             return sysctl(&mib, u_int(mib.count), raw.baseAddress, &length, nil, 0)
         }
         guard result == 0, length > 0, length.isMultiple(of: stride) else { return nil }
+        return Self.counters(in: records.prefix(length / stride))
+    }
 
+    static func counters(in records: ArraySlice<ifmibdata>) -> Counters {
         var incoming: [String: UInt64] = [:]
         var outgoing: [String: UInt64] = [:]
-        for record in records.prefix(length / stride) {
+        for record in records {
             guard record.ifmd_flags & UInt32(IFF_UP | IFF_LOOPBACK) == UInt32(IFF_UP) else { continue }
             let name = withUnsafeBytes(of: record.ifmd_name) {
                 String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)

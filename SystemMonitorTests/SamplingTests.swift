@@ -42,10 +42,33 @@ final class SamplingTests: XCTestCase {
         XCTAssertTrue(sample.isLow)
     }
 
+    func testDiskImagesAreExcludedButPhysicalDrivesRemain() {
+        XCTAssertTrue(DiskSampler.isVirtualDevice(["Physical Interconnect": "Virtual Interface"]))
+        XCTAssertFalse(DiskSampler.isVirtualDevice(["Physical Interconnect": "Apple Fabric"]))
+        XCTAssertFalse(DiskSampler.isVirtualDevice(["Physical Interconnect": "USB"]))
+        XCTAssertFalse(DiskSampler.isVirtualDevice(nil))
+    }
+
+    func testVLANAndBondTrafficCountsOnceAtPhysicalPorts() {
+        func port(_ name: String, _ bytes: UInt64) -> ifmibdata {
+            var record = ifmibdata()
+            withUnsafeMutableBytes(of: &record.ifmd_name) { $0.copyBytes(from: name.utf8) }
+            record.ifmd_flags = UInt32(IFF_UP)
+            record.ifmd_data.ifi_ibytes = bytes
+            record.ifmd_data.ifi_obytes = 2 * bytes
+            return record
+        }
+        let counters = NetworkSampler.counters(in: [
+            port("en0", 100), port("en1", 200), port("bond0", 300), port("vlan42", 300)
+        ])
+        XCTAssertEqual(counters.in, ["en0": 100, "en1": 200])
+        XCTAssertEqual(counters.out, ["en0": 200, "en1": 400])
+    }
+
     func testNetworkTotalsMatchNetstatAcrossFourGiB() async throws {
         let network = NetworkSampler()
         let before = try XCTUnwrap(network.readCounters())
-        let data = await runProcess("/usr/sbin/netstat", ["-ibn"], environment: ["LC_ALL": "C"], timeout: 5)
+        let data = await runProcess("/usr/bin/env", ["LC_ALL=C", "/usr/sbin/netstat", "-ibn"], timeout: 5)
         let after = try XCTUnwrap(network.readCounters())
         let output = String(decoding: try XCTUnwrap(data), as: UTF8.self)
         var checked = 0
@@ -162,7 +185,7 @@ final class SamplingTests: XCTestCase {
             .init(executablePath: "/A/Editor.app/Contents/MacOS/Editor", cpu: 50, footprintGB: 0.5),
             .init(executablePath: "/A/Editor.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", cpu: 20, footprintGB: 0.5),
             .init(executablePath: "/B/Editor.app/Contents/MacOS/Editor", cpu: 60, footprintGB: 2),
-            .init(executablePath: "/usr/libexec/mds", cpu: 2, footprintGB: 0.125),
+            .init(executablePath: "/usr/libexec/mdworker_shared", cpu: 2, footprintGB: 0.125),
             .init(executablePath: "/usr/libexec/mdworker", cpu: 3, footprintGB: 0.125)
         ]
         let tops = await ProcessSampler().summarize(rows, count: 5, logicalCPUs: 4, overall: 40)

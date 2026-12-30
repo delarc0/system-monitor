@@ -45,6 +45,10 @@ final class DiskSampler {
         return (Double(total) / 1e9, Double(free) / 1e9)
     }
 
+    static func isVirtualDevice(_ characteristics: [String: Any]?) -> Bool {
+        characteristics?["Physical Interconnect"] as? String == "Virtual Interface"
+    }
+
     /// Include external disks. A disk image also registers a driver, but reading
     /// it already counts towards the physical drive holding its backing file.
     private func readCounters() -> (read: [String: UInt64], write: [String: UInt64]) {
@@ -66,7 +70,7 @@ final class DiskSampler {
                 defer { IOObjectRelease(device) }
                 let info = IORegistryEntryCreateCFProperty(device, "Protocol Characteristics" as CFString, nil, 0)?
                     .takeRetainedValue() as? [String: Any]
-                if info?["Physical Interconnect"] as? String == "Virtual Interface" { continue }
+                if Self.isVirtualDevice(info) { continue }
             }
 
             var entryID: UInt64 = 0

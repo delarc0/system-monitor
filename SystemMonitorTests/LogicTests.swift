@@ -44,14 +44,29 @@ final class LogicTests: XCTestCase {
         let previous = Counter(info)
         info.ri_system_time = 300
         let now = Counter(info)
-        XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 200), 150)
-        XCTAssertEqual(now.cpu(since: previous, elapsedTicks: 0), 0)
-        XCTAssertEqual(now.cpu(since: nil, elapsedTicks: 200), 0)
-        XCTAssertEqual(previous.cpu(since: now, elapsedTicks: 200), 0)
+        XCTAssertEqual(now.cpu(since: previous, baselineTicks: 220, elapsedTicks: 200), 150)
+        XCTAssertEqual(now.cpu(since: previous, baselineTicks: 220, elapsedTicks: 0), 0)
+        XCTAssertEqual(now.cpu(since: nil, baselineTicks: 220, elapsedTicks: 200), 0)
+        XCTAssertEqual(previous.cpu(since: now, baselineTicks: 220, elapsedTicks: 200), 0)
         info.ri_proc_start_abstime = 200
         info.ri_user_time += 100
         let reused = Counter(info)
-        XCTAssertEqual(reused.cpu(since: now, elapsedTicks: 200), 0)
+        XCTAssertEqual(reused.cpu(since: now, baselineTicks: 220, elapsedTicks: 200), 0)
+    }
+
+    func testOnlyNewProcessesCanUseTheirEntireLifetimeWithinASample() {
+        var info = rusage_info_v2()
+        info.ri_proc_start_abstime = 100
+        info.ri_user_time = 150
+        let old = ProcessSampler.Counter(info)
+        info.ri_proc_start_abstime = 250
+        info.ri_user_time = 60
+        let new = ProcessSampler.Counter(info)
+
+        XCTAssertEqual(old.cpu(since: nil, baselineTicks: 200, elapsedTicks: 400), 0)
+        XCTAssertEqual(new.cpu(since: nil, baselineTicks: 200, elapsedTicks: 400), 15)
+        XCTAssertEqual(new.cpu(since: old, baselineTicks: 200, elapsedTicks: 400), 15)
+        XCTAssertEqual(new.cpu(since: nil, baselineTicks: 200, elapsedTicks: 0), 0)
     }
 
     func testWeeklyUsageParsesRealOutputAndNeverInventsZero() throws {

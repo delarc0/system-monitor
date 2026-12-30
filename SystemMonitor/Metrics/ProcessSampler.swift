@@ -47,7 +47,7 @@ actor ProcessSampler {
             guard length > 0 else { continue } // Exited since enumeration.
             rows.append(ProcessRow(
                 executablePath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self),
-                cpu: counter.cpu(since: last.counters[pid], elapsedTicks: ticks),
+                cpu: counter.cpu(since: last.counters[pid], baselineTicks: last.uptimeTicks, elapsedTicks: ticks),
                 footprintGB: counter.footprintGB
             ))
         }
@@ -121,15 +121,9 @@ actor ProcessSampler {
     /// name. Deliberately short: anything not listed keeps its real executable
     /// name rather than a label we made up.
     private static let systemNames: [String: String] = [
-        "WindowServer": "Window Server",
-        "backupd": "Time Machine",
-        "backupd-helper": "Time Machine",
         "bird": "iCloud",
         "cloudd": "iCloud",
-        "coreaudiod": "Core Audio",
         "corespotlightd": "Spotlight",
-        "mds": "Spotlight",
-        "mds_stores": "Spotlight",
         "mdsync": "Spotlight",
         "mdsyncd": "Spotlight",
         "mdworker": "Spotlight",
@@ -194,15 +188,22 @@ actor ProcessSampler {
             footprintGB = Double(info.ri_phys_footprint) / 1_073_741_824
         }
 
-        func cpu(since last: Counter?, elapsedTicks: Double) -> Double {
-            // macOS reuses PIDs. Never charge a new process for its predecessor.
-            guard let last, started == last.started, cpuTicks >= last.cpuTicks, elapsedTicks > 0 else { return 0 }
-            return 100 * Double(cpuTicks - last.cpuTicks) / elapsedTicks
+        func cpu(since last: Counter?, baselineTicks: UInt64, elapsedTicks: Double) -> Double {
+            guard elapsedTicks > 0 else { return 0 }
+            if let last, started == last.started {
+                guard cpuTicks >= last.cpuTicks else { return 0 }
+                return 100 * Double(cpuTicks - last.cpuTicks) / elapsedTicks
+            }
+            // Only a process born inside the sample can contribute its entire lifetime.
+            // A reused PID belongs to the new process.
+            guard started >= baselineTicks else { return 0 }
+            return 100 * Double(cpuTicks) / elapsedTicks
         }
     }
 
     private struct Sample {
         let time: TimeInterval
+        let uptimeTicks: UInt64
         let host: host_cpu_load_info?
         let counters: [pid_t: Counter]
     }
@@ -232,6 +233,8 @@ actor ProcessSampler {
         guard filled > 0, Int(filled) < pids.count * stride else { return nil }
 
         let time = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+        // The gap clock includes sleep. Process start times use host ticks excluding sleep.
+        let uptimeTicks = UInt64(Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * ticksPerSecond / 1e9)
         let host = CPUSampler.readTicks()
         var counters: [pid_t: Counter] = [:]
         counters.reserveCapacity(Int(filled) / stride)
@@ -246,6 +249,6 @@ actor ProcessSampler {
             guard status == 0 else { continue }
             counters[pid] = Counter(info)
         }
-        return counters.isEmpty ? nil : Sample(time: time, host: host, counters: counters)
+        return counters.isEmpty ? nil : Sample(time: time, uptimeTicks: uptimeTicks, host: host, counters: counters)
     }
 }

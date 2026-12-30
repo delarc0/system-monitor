@@ -8,7 +8,6 @@ import Foundation
 func runProcess(
     _ path: String,
     _ arguments: [String],
-    environment: [String: String]? = nil,
     directory: URL? = nil,
     qos: QualityOfService = .default,
     timeout: TimeInterval
@@ -24,7 +23,6 @@ func runProcess(
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
-    if let environment { task.environment = environment }
     if let directory { task.currentDirectoryURL = directory }
     task.qualityOfService = qos
     task.standardInput = FileHandle.nullDevice
